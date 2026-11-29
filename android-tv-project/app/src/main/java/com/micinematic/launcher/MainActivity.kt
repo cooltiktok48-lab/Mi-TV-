@@ -1,22 +1,24 @@
 package com.micinematic.launcher
 
+import android.Manifest
 import android.net.Uri
 import android.os.Bundle
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.lifecycleScope
-import com.micinematic.launcher.data.AppDiscoveryRepository
-import com.micinematic.launcher.data.LocalWallpaperEntry
-import com.micinematic.launcher.data.ProfileStore
-import com.micinematic.launcher.data.WallpaperCollection
-import com.micinematic.launcher.data.WallpaperRepository
+import com.micinematic.launcher.data.*
+import com.micinematic.launcher.media.LocalAudioPlayer
 import com.micinematic.launcher.media.TvMediaSessionBridge
 import com.micinematic.launcher.system.QuickSettingsBridge
 import com.micinematic.launcher.ui.LauncherRootScreen
+import com.micinematic.launcher.ui.VoiceLogEntry
+import com.micinematic.launcher.voice.TvVoiceController
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -24,13 +26,41 @@ class MainActivity : ComponentActivity() {
     private lateinit var profileStore: ProfileStore
     private lateinit var appRepo: AppDiscoveryRepository
     private lateinit var wallpaperRepo: WallpaperRepository
+    private lateinit var mediaScanner: LocalMediaScanner
     private lateinit var mediaBridge: TvMediaSessionBridge
+    private lateinit var localAudioPlayer: LocalAudioPlayer
     private lateinit var quickSettings: QuickSettingsBridge
+    private lateinit var voiceController: TvVoiceController
 
     private val lastInteractionMs = mutableLongStateOf(System.currentTimeMillis())
     private val screensaverActive = mutableStateOf(false)
+    private val appRefreshTick = mutableIntStateOf(0)
+    private val mediaPermissionTick = mutableIntStateOf(0)
+
+    private val voiceListening = mutableStateOf(false)
+    private val voicePartial = mutableStateOf("")
+    private val voiceError = mutableStateOf<String?>(null)
+    private val voiceHistory = mutableStateOf<List<VoiceLogEntry>>(emptyList())
+    private val pendingSpokenCommand = mutableStateOf<Pair<Long, String>?>(null)
+
     private var pendingIconPackage: String? = null
     private var pendingWallpaperCollection: WallpaperCollection = WallpaperCollection.CUSTOM
+    private var hasActiveOverlay = false
+    private var closeActiveOverlay: (() -> Unit)? = null
+
+    private val storagePermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            mediaPermissionTick.intValue++
+        }
+
+    private val micPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (!granted) {
+                voiceError.value = "Microphone permission was denied on this TV."
+            } else {
+                voiceError.value = null
+            }
+        }
 
     private val pickWallpaperLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
@@ -46,7 +76,7 @@ class MainActivity : ComponentActivity() {
                     )
                     profileStore.save(
                         state.copy(
-                            wallpapers = state.wallpapers + entry,
+                            wallpapers = listOf(entry) + state.wallpapers,
                             profiles = state.profiles.map {
                                 if (it.id == state.activeProfileId) it.copy(activeWallpaperId = entry.id) else it
                             }
@@ -61,6 +91,7 @@ class MainActivity : ComponentActivity() {
             val pkg = pendingIconPackage ?: return@registerForActivityResult
             if (uri != null) {
                 appRepo.saveCustomIconFromUri(pkg, uri)
+                appRefreshTick.intValue++
             }
             pendingIconPackage = null
         }
@@ -70,38 +101,117 @@ class MainActivity : ComponentActivity() {
         profileStore = ProfileStore(this)
         appRepo = AppDiscoveryRepository(this)
         wallpaperRepo = WallpaperRepository(this)
+        mediaScanner = LocalMediaScanner(this)
         mediaBridge = TvMediaSessionBridge(this)
+        localAudioPlayer = LocalAudioPlayer(this)
         quickSettings = QuickSettingsBridge(this)
+
+        voiceController = TvVoiceController(
+            context = this,
+            onPartialResult = { partial -> voicePartial.value = partial },
+            onFinalResult = { spoken ->
+                voicePartial.value = spoken
+                pendingSpokenCommand.value = System.currentTimeMillis() to spoken
+            },
+            onStateChanged = { listening, err ->
+                voiceListening.value = listening
+                voiceError.value = err
+            }
+        )
+
+        // Predictable TV remote Back button handling (prevents accidental exit from Home launcher)
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (screensaverActive.value) {
+                    screensaverActive.value = false
+                    lastInteractionMs.longValue = System.currentTimeMillis()
+                    return
+                }
+                if (hasActiveOverlay) {
+                    closeActiveOverlay?.invoke()
+                }
+            }
+        })
+
+        // Schedule balanced daily wallpaper rotation by default
+        lifecycleScope.launch {
+            val active = profileStore.readSnapshot().activeProfile()
+            wallpaperRepo.scheduleAutomaticRotation(active.rotationHours)
+            voiceController.setMicOffMode(active.micOffMode)
+        }
 
         setContent {
             LauncherRootScreen(
                 profileStore = profileStore,
                 appRepo = appRepo,
                 wallpaperRepo = wallpaperRepo,
+                mediaScanner = mediaScanner,
                 mediaBridge = mediaBridge,
+                localAudioPlayer = localAudioPlayer,
                 quickSettings = quickSettings,
                 lastInteractionMs = lastInteractionMs.longValue,
                 screensaverActive = screensaverActive.value,
+                appRefreshTick = appRefreshTick.intValue,
+                mediaPermissionTick = mediaPermissionTick.intValue,
+                voiceListening = voiceListening.value,
+                voicePartial = voicePartial.value,
+                voiceError = voiceError.value,
+                voiceHistory = voiceHistory.value,
+                pendingSpokenCommand = pendingSpokenCommand.value,
+                hasMicPermission = voiceController.hasMicPermission(),
+                onConsumeSpokenCommand = { pendingSpokenCommand.value = null },
+                onSyncMicPrivacy = { micOff -> voiceController.setMicOffMode(micOff) },
                 onEnterScreensaver = { screensaverActive.value = true },
                 onExitScreensaver = {
                     screensaverActive.value = false
                     lastInteractionMs.longValue = System.currentTimeMillis()
                 },
-                onPickLocalWallpaper = { collection ->
-                    pendingWallpaperCollection = collection
-                    pickWallpaperLauncher.launch(arrayOf("image/*"))
+                onRequestStoragePermission = {
+                    storagePermissionLauncher.launch(
+                        arrayOf(
+                            mediaScanner.requiredImagePermission(),
+                            mediaScanner.requiredAudioPermission()
+                        )
+                    )
                 },
-                onPickCustomAppIcon = { pkg ->
+                onRequestMicPermission = {
+                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                },
+                onOpenSafWallpaperPicker = { collection ->
+                    pendingWallpaperCollection = collection
+                    runCatching { pickWallpaperLauncher.launch(arrayOf("image/*")) }
+                        .onFailure {
+                            voiceError.value = "System file picker not available on this TV; use the built-in Local TV Gallery instead."
+                        }
+                },
+                onOpenSafIconPicker = { pkg ->
                     pendingIconPackage = pkg
-                    pickCustomIconLauncher.launch(arrayOf("image/*"))
+                    runCatching { pickCustomIconLauncher.launch(arrayOf("image/*")) }
+                },
+                onStartVoice = { voiceController.startListening() },
+                onStopVoice = { voiceController.stopListening() },
+                onRecordVoiceExchange = { spoken, reply, speechRate ->
+                    appendVoiceLog(spoken, reply)
+                    voiceController.speak(reply, speechRate)
+                },
+                onClearVoiceHistory = { voiceHistory.value = emptyList() },
+                onIconsMutated = { appRefreshTick.intValue++ },
+                onOverlayStateChanged = { active, closeFn ->
+                    hasActiveOverlay = active
+                    closeActiveOverlay = closeFn
                 }
             )
         }
     }
 
+    private fun appendVoiceLog(spoken: String, reply: String) {
+        voiceHistory.value = (listOf(VoiceLogEntry(spoken, reply)) + voiceHistory.value).take(12)
+    }
+
     override fun onResume() {
         super.onResume()
         mediaBridge.startObserving()
+        appRefreshTick.intValue++
         lastInteractionMs.longValue = System.currentTimeMillis()
     }
 
@@ -110,12 +220,18 @@ class MainActivity : ComponentActivity() {
         mediaBridge.stopObserving()
     }
 
+    override fun onDestroy() {
+        super.onDestroy()
+        localAudioPlayer.release()
+        voiceController.release()
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) {
             lastInteractionMs.longValue = System.currentTimeMillis()
             if (screensaverActive.value) {
                 screensaverActive.value = false
-                return true // Consume wakeup key so user doesn't trigger accidental action
+                return true
             }
         }
         return super.dispatchKeyEvent(event)

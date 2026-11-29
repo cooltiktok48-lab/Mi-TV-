@@ -13,8 +13,8 @@ android {
         applicationId = "com.micinematic.launcher"
         minSdk = 28 // Xiaomi / Mi Android TV 9 baseline
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "2.0.0"
         vectorDrawables.useSupportLibrary = true
     }
 

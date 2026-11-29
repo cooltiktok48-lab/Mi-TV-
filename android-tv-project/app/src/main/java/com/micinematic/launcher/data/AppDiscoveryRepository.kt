@@ -43,9 +43,8 @@ class AppDiscoveryRepository(private val context: Context) {
                 val pkg = info.activityInfo.packageName
                 if (pkg == context.packageName || discovered.containsKey(pkg)) continue
                 val label = info.loadLabel(pm)?.toString() ?: pkg
-                val bannerOrIcon = runCatching {
-                    if (isLeanback) info.activityInfo.loadBanner(pm) ?: info.loadIcon(pm)
-                    else info.loadIcon(pm)
+                val appIcon = runCatching {
+                    info.loadIcon(pm) ?: if (isLeanback) info.activityInfo.loadBanner(pm) else null
                 }.getOrNull()
                 val customIconFile = File(customIconsDir, "$pkg.png")
                 discovered[pkg] = InstalledTvApp(
@@ -54,7 +53,7 @@ class AppDiscoveryRepository(private val context: Context) {
                     customLabel = customLabels[pkg],
                     isLeanback = isLeanback,
                     customIconFilePath = customIconFile.takeIf { it.exists() }?.absolutePath,
-                    iconDrawable = bannerOrIcon
+                    iconDrawable = appIcon
                 )
             }
         }

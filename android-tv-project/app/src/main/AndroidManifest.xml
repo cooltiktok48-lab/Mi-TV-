@@ -6,9 +6,10 @@
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
-    <!-- Local wallpaper & custom icon reading across API 28 (Android 9) and API 33+ -->
+    <!-- Local wallpaper, custom app icon, and local audio access across Android 9 (API 28) through Android 14+ -->
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
@@ -47,7 +48,7 @@
             </intent-filter>
         </activity>
 
-        <!-- Required by MediaSessionManager.getActiveSessions() for real TV music playback control -->
+        <!-- Required by MediaSessionManager.getActiveSessions() for live TV music app control -->
         <service
             android:name=".media.TvMediaNotificationListener"
             android:exported="true"
