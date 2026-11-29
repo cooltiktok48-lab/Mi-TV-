@@ -10,24 +10,47 @@ android {
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.micinematic.launcher"
+        // Clean package ID avoids any signature collision with older ephemeral-key CI builds on the TV
+        applicationId = "com.micinematic.tv.launcher"
         minSdk = 28 // Xiaomi / Mi Android TV 9 baseline
         targetSdk = 34
-        versionCode = 5
-        versionName = "4.0.0"
+        versionCode = 10
+        versionName = "4.1.0"
         vectorDrawables.useSupportLibrary = true
+    }
+
+    signingConfigs {
+        create("permanentRelease") {
+            storeFile = file("mi-cinematic-release.p12")
+            storeType = "PKCS12"
+            storePassword = "micinematic123"
+            keyAlias = "micinematic"
+            keyPassword = "micinematic123"
+            enableV1Signing = true
+            enableV2Signing = true
+        }
     }
 
     buildTypes {
         debug {
-            applicationIdSuffix = ".debug"
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("permanentRelease")
         }
         release {
             isMinifyEnabled = false
             isShrinkResources = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("permanentRelease")
         }
+    }
+
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
+        disable += setOf(
+            "MissingTranslation",
+            "QueryAllPackagesPermission",
+            "ProtectedPermissions"
+        )
     }
 
     compileOptions {

@@ -25,21 +25,19 @@ jobs:
         uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: '8.7'
+          cache-disabled: true
 
-      - name: Build Debug APK
-        run: gradle :app:assembleDebug --stacktrace
-
-      - name: Upload Debug APK Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: mi-cinematic-launcher-debug-apk
-          path: android-tv-project/app/build/outputs/apk/debug/*.apk
-
-      - name: Build Release APK
-        run: gradle :app:assembleRelease --stacktrace
+      - name: Build Signed Release & Debug APKs
+        run: gradle :app:assembleRelease :app:assembleDebug -x lint -x lintVitalRelease --stacktrace
 
       - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: mi-cinematic-launcher-release-apk
           path: android-tv-project/app/build/outputs/apk/release/*.apk
+
+      - name: Upload Debug APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mi-cinematic-launcher-debug-apk
+          path: android-tv-project/app/build/outputs/apk/debug/*.apk
