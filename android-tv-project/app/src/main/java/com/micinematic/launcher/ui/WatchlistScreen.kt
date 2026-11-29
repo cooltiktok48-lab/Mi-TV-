@@ -26,17 +26,28 @@ fun WatchlistScreen(
     installedApps: List<InstalledTvApp>,
     accentColor: Color,
     onAddWatchlistItem: (title: String, app: InstalledTvApp, availability: String) -> Unit,
+    onToggleWatchedItem: (String) -> Unit,
     onRemoveWatchlistItem: (String) -> Unit,
     onOpenApp: (String) -> Unit
 ) {
     var showAddStepTitle by remember { mutableStateOf(false) }
     var pendingTitle by remember { mutableStateOf("") }
     var showPickAppModal by remember { mutableStateOf(false) }
-    var chosenAvailability by remember { mutableStateOf("UNKNOWN") }
+    var chosenAvailability by remember { mutableStateOf("INCLUDED") }
+    var filterTag by remember { mutableStateOf("ALL") }
+
+    val filteredList = remember(profile.watchlist, filterTag) {
+        when (filterTag) {
+            "WATCHED" -> profile.watchlist.filter { it.watched }
+            "UNWATCHED" -> profile.watchlist.filter { !it.watched }
+            "INCLUDED", "RENT", "BUY" -> profile.watchlist.filter { it.availability == filterTag }
+            else -> profile.watchlist
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier
                 .fillMaxSize()
                 .padding(top = 66.dp)
@@ -48,7 +59,7 @@ fun WatchlistScreen(
             ) {
                 Column {
                     Text(
-                        text = "Watchlist",
+                        text = "Watchlist (${profile.watchlist.size})",
                         color = Color.White,
                         fontSize = 24.sp,
                         fontWeight = FontWeight.SemiBold
@@ -59,14 +70,30 @@ fun WatchlistScreen(
                         fontSize = 13.sp
                     )
                 }
-                TvGlassButton(label = "+ Add Title", selected = true, accentColor = accentColor) {
-                    pendingTitle = ""
-                    chosenAvailability = "UNKNOWN"
-                    showAddStepTitle = true
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        "ALL" to "All",
+                        "UNWATCHED" to "To Watch",
+                        "INCLUDED" to "Included",
+                        "RENT" to "Rent",
+                        "BUY" to "Buy",
+                        "WATCHED" to "✓ Watched"
+                    ).forEach { (code, label) ->
+                        TvGlassButton(
+                            label = label,
+                            selected = filterTag == code,
+                            accentColor = accentColor
+                        ) { filterTag = code }
+                    }
+                    TvGlassButton(label = "+ Add Title", selected = true, accentColor = accentColor) {
+                        pendingTitle = ""
+                        chosenAvailability = "INCLUDED"
+                        showAddStepTitle = true
+                    }
                 }
             }
 
-            if (profile.watchlist.isEmpty()) {
+            if (filteredList.isEmpty()) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
@@ -78,7 +105,7 @@ fun WatchlistScreen(
                         .padding(32.dp)
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Your watchlist is empty", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                        Text("No watchlist titles in this view", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                         Text(
                             "Select '+ Add Title' to save movies or series with their installed streaming app.",
                             color = Color(0xB3CBD5E1),
@@ -91,7 +118,7 @@ fun WatchlistScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    items(profile.watchlist, key = { it.id }) { item: WatchlistRecord ->
+                    items(filteredList, key = { it.id }) { item: WatchlistRecord ->
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -99,21 +126,33 @@ fun WatchlistScreen(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(18.dp))
                                 .background(Color(0x90090E1A))
-                                .border(1.dp, Color(0x24FFFFFF), RoundedCornerShape(18.dp))
+                                .border(1.dp, if (item.watched) Color(0x4410B981) else Color(0x24FFFFFF), RoundedCornerShape(18.dp))
                                 .padding(horizontal = 20.dp, vertical = 16.dp)
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(text = item.title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = if (item.watched) "✓ ${item.title}" else item.title,
+                                    color = Color.White,
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
                                 Spacer(modifier = Modifier.height(3.dp))
                                 Text(
-                                    text = "${item.appName.ifBlank { item.packageName }} · Availability: ${item.availability}",
+                                    text = "${item.appName.ifBlank { item.packageName }} · Availability: ${item.availability}${if (item.watched) " · Watched" else ""}",
                                     color = Color(0xB3CBD5E1),
                                     fontSize = 12.sp
                                 )
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                TvGlassButton(label = "Open App", selected = true, accentColor = accentColor) {
+                                TvGlassButton(label = "Open in ${item.appName.ifBlank { "App" }}", selected = true, accentColor = accentColor) {
                                     onOpenApp(item.packageName)
+                                }
+                                TvGlassButton(
+                                    label = if (item.watched) "Mark Unwatched" else "✓ Watched",
+                                    selected = item.watched,
+                                    accentColor = Color(0xFF10B981)
+                                ) {
+                                    onToggleWatchedItem(item.id)
                                 }
                                 TvGlassButton(label = "Remove", danger = true) {
                                     onRemoveWatchlistItem(item.id)
@@ -170,7 +209,7 @@ fun WatchlistScreen(
                     )
                     Text("1. Availability Tag (honest manual status):", color = Color(0xCCFFFFFF), fontSize = 13.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("UNKNOWN", "INCLUDED", "RENT", "BUY").forEach { tag ->
+                        listOf("INCLUDED", "RENT", "BUY", "UNKNOWN").forEach { tag ->
                             TvGlassButton(label = tag, selected = chosenAvailability == tag, accentColor = accentColor) {
                                 chosenAvailability = tag
                             }
@@ -179,7 +218,7 @@ fun WatchlistScreen(
 
                     Text("2. Select Original Installed TV App:", color = Color(0xCCFFFFFF), fontSize = 13.sp)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(installedApps.take(18), key = { it.packageName }) { app ->
+                        items(installedApps.take(24), key = { it.packageName }) { app ->
                             TvGlassButton(label = app.displayLabel, accentColor = accentColor) {
                                 onAddWatchlistItem(pendingTitle, app, chosenAvailability)
                                 showPickAppModal = false

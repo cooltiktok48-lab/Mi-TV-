@@ -21,6 +21,7 @@ class TvVoiceController(
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var micOffMode: Boolean = false
+    private var languageMode: String = "MULTILINGUAL"
 
     init {
         tts = TextToSpeech(context) { status ->
@@ -33,6 +34,10 @@ class TvVoiceController(
     fun setMicOffMode(disabled: Boolean) {
         micOffMode = disabled
         if (disabled) stopListening()
+    }
+
+    fun setLanguageMode(mode: String) {
+        languageMode = mode
     }
 
     fun hasMicPermission(): Boolean =
@@ -74,10 +79,18 @@ class TvVoiceController(
                 }
                 override fun onEvent(eventType: Int, params: Bundle?) {}
             })
+            val langTag = when (languageMode) {
+                "HI" -> "hi-IN"
+                "KN" -> "kn-IN"
+                "GU" -> "gu-IN"
+                "EN" -> "en-IN"
+                else -> Locale.getDefault().toLanguageTag()
+            }
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, langTag)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, langTag)
             }
             startListening(intent)
         }

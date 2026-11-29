@@ -4,11 +4,16 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.net.Uri
+import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
+import android.view.KeyEvent
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -33,6 +38,8 @@ class TvMediaSessionBridge(private val context: Context) {
     private val componentName = ComponentName(context, TvMediaNotificationListener::class.java)
     private val mediaSessionManager =
         context.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
+    private val audioManager =
+        context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
     private var activeController: MediaController? = null
     private val _snapshot = MutableStateFlow(ActiveMediaSnapshot())
@@ -48,7 +55,14 @@ class TvMediaSessionBridge(private val context: Context) {
             bindBestController(controllers.orEmpty())
         }
 
+    init {
+        TvMediaNotificationListener.onListenerEventCallback = {
+            refreshFromSystemAndNotifications()
+        }
+    }
+
     fun isNotificationListenerEnabled(): Boolean {
+        if (TvMediaNotificationListener.isConnected.value) return true
         val flat = Settings.Secure.getString(
             context.contentResolver,
             "enabled_notification_listeners"
@@ -57,30 +71,80 @@ class TvMediaSessionBridge(private val context: Context) {
             flat.contains(context.packageName)
     }
 
-    fun openNotificationAccessSettings(): Result<Unit> = runCatching {
-        val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    /**
+     * Multi-fallback Notification Access launcher designed for Xiaomi/Mi TV Android 9+ firmwares.
+     * Tries direct listener detail screen, standard listener list, special app access, and TV Settings.
+     */
+    fun openNotificationAccessSettings(): Result<String> = runCatching {
+        val candidates = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                add(
+                    Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).apply {
+                        putExtra(
+                            Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
+                            componentName.flattenToString()
+                        )
+                    } to "Opened Notification Access for MI CINEMATIC LAUNCHER."
+                )
+            }
+            add(
+                Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) to
+                    "Select MI CINEMATIC LAUNCHER and switch Notification Access ON."
+            )
+            add(
+                Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS") to
+                    "Select MI CINEMATIC LAUNCHER and enable Notification Access."
+            )
+            add(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.parse("package:${context.packageName}")
+                } to "On Mi TV: go to Permissions / Special App Access -> Notification Access -> Allow."
+            )
+            add(
+                Intent(Settings.ACTION_SETTINGS) to
+                    "On Mi TV: open Apps -> Special app access -> Notification access -> Allow MI CINEMATIC LAUNCHER."
+            )
         }
-        context.startActivity(intent)
+
+        for ((intent, hint) in candidates) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val resolved = intent.resolveActivity(context.packageManager) != null
+            if (resolved) {
+                val started = runCatching { context.startActivity(intent) }.isSuccess
+                if (started) return@runCatching hint
+            }
+        }
+        error("Unable to open Notification Access screen automatically. Open Android TV Settings -> Apps -> Special app access -> Notification access -> MI CINEMATIC LAUNCHER.")
     }
 
     fun startObserving() {
-        if (!isNotificationListenerEnabled()) {
+        refreshFromSystemAndNotifications()
+    }
+
+    private fun refreshFromSystemAndNotifications() {
+        val granted = isNotificationListenerEnabled()
+        if (!granted) {
             _snapshot.value = ActiveMediaSnapshot(
                 permissionGranted = false,
-                statusExplanation = "Enable Notification Access for MI CINEMATIC LAUNCHER in Android TV Settings so the launcher can read active sessions from Spotify, YouTube Music, or Plexamp."
+                hasActiveSession = audioManager.isMusicActive,
+                isPlaying = audioManager.isMusicActive,
+                title = if (audioManager.isMusicActive) "TV Audio Active (Grant Notification Access for Track Info)" else "",
+                artist = if (audioManager.isMusicActive) "System Audio Stream" else "",
+                statusExplanation = "Grant Notification Access so MI CINEMATIC LAUNCHER can read live song titles, artist names, and album artwork from Spotify, YouTube Music, JioSaavn, or Plexamp."
             )
             return
         }
+
         runCatching {
+            runCatching {
+                mediaSessionManager.removeOnActiveSessionsChangedListener(sessionsChangedListener)
+            }
             val sessions = mediaSessionManager.getActiveSessions(componentName)
-            bindBestController(sessions)
             mediaSessionManager.addOnActiveSessionsChangedListener(sessionsChangedListener, componentName)
-        }.onFailure { err ->
-            _snapshot.value = ActiveMediaSnapshot(
-                permissionGranted = false,
-                statusExplanation = "Android TV firmware denied MediaSession access: ${err.message ?: "SecurityException"}"
-            )
+            bindBestController(sessions)
+        }.onFailure {
+            // Fallback to notification-captured MediaSession.Token if getActiveSessions throws on custom TV ROM
+            bindFromNotificationFallback()
         }
     }
 
@@ -96,17 +160,50 @@ class TvMediaSessionBridge(private val context: Context) {
             it.playbackState?.state == PlaybackState.STATE_PLAYING
         } ?: controllers.firstOrNull()
 
-        activeController = chosen
-        if (chosen == null) {
+        if (chosen != null) {
+            activeController = chosen
+            chosen.registerCallback(controllerCallback)
+            pushControllerState()
+            return
+        }
+
+        // If MediaSessionManager returned no controllers, check active media notifications directly
+        bindFromNotificationFallback()
+    }
+
+    private fun bindFromNotificationFallback() {
+        val notifPayload = TvMediaNotificationListener.latestMediaNotification.value
+        if (notifPayload?.sessionToken != null) {
+            val tokenController = runCatching { MediaController(context, notifPayload.sessionToken) }.getOrNull()
+            if (tokenController != null) {
+                activeController = tokenController
+                tokenController.registerCallback(controllerCallback)
+                pushControllerState()
+                return
+            }
+        }
+
+        if (notifPayload != null) {
             _snapshot.value = ActiveMediaSnapshot(
                 permissionGranted = true,
-                hasActiveSession = false,
-                statusExplanation = "No active music session detected. Start playback in Spotify, YouTube Music, or another Android TV media app."
+                hasActiveSession = true,
+                sourcePackage = notifPayload.packageName,
+                title = notifPayload.title,
+                artist = notifPayload.artist,
+                album = notifPayload.album,
+                artwork = notifPayload.artwork,
+                isPlaying = audioManager.isMusicActive,
+                statusExplanation = ""
             )
             return
         }
-        chosen.registerCallback(controllerCallback)
-        pushControllerState()
+
+        _snapshot.value = ActiveMediaSnapshot(
+            permissionGranted = true,
+            hasActiveSession = false,
+            isPlaying = audioManager.isMusicActive,
+            statusExplanation = "Notification Access is active. Start playing music in Spotify, YouTube Music, or any Android TV music app."
+        )
     }
 
     private fun pushControllerState() {
@@ -114,16 +211,31 @@ class TvMediaSessionBridge(private val context: Context) {
         val meta = controller.metadata
         val state = controller.playbackState
         val actions = state?.actions ?: 0L
+        val notifFallback = TvMediaNotificationListener.latestMediaNotification.value
+
+        val rawTitle = meta?.getString(MediaMetadata.METADATA_KEY_TITLE)
+            ?: meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
+            ?: notifFallback?.title.orEmpty()
+        val rawArtist = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST)
+            ?: meta?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
+            ?: meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)
+            ?: notifFallback?.artist.orEmpty()
+        val rawAlbum = meta?.getString(MediaMetadata.METADATA_KEY_ALBUM)
+            ?: notifFallback?.album.orEmpty()
+        val art = meta?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+            ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_ART)
+            ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+            ?: notifFallback?.artwork
+
         _snapshot.value = ActiveMediaSnapshot(
             permissionGranted = true,
             hasActiveSession = true,
             sourcePackage = controller.packageName,
-            title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty().ifBlank { "Untitled Track" },
-            artist = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST).orEmpty(),
-            album = meta?.getString(MediaMetadata.METADATA_KEY_ALBUM).orEmpty(),
-            artwork = meta?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
-                ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_ART),
-            isPlaying = state?.state == PlaybackState.STATE_PLAYING,
+            title = rawTitle.ifBlank { "Playing Track" },
+            artist = rawArtist,
+            album = rawAlbum,
+            artwork = art,
+            isPlaying = state?.state == PlaybackState.STATE_PLAYING || audioManager.isMusicActive,
             positionMs = state?.position ?: 0L,
             durationMs = meta?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L,
             canSeek = (actions and PlaybackState.ACTION_SEEK_TO) != 0L,
@@ -131,13 +243,40 @@ class TvMediaSessionBridge(private val context: Context) {
         )
     }
 
-    fun togglePlayPause() {
-        val c = activeController ?: return
-        if (c.playbackState?.state == PlaybackState.STATE_PLAYING) c.transportControls.pause()
-        else c.transportControls.play()
+    private fun sendSystemMediaKey(keyCode: Int) {
+        runCatching {
+            val now = SystemClock.uptimeMillis()
+            val down = KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0)
+            val up = KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0)
+            audioManager.dispatchMediaKeyEvent(down)
+            audioManager.dispatchMediaKeyEvent(up)
+        }
     }
 
-    fun skipNext() { activeController?.transportControls?.skipToNext() }
-    fun skipPrevious() { activeController?.transportControls?.skipToPrevious() }
-    fun seekTo(positionMs: Long) { activeController?.transportControls?.seekTo(positionMs) }
+    fun togglePlayPause() {
+        val c = activeController
+        if (c != null) {
+            if (c.playbackState?.state == PlaybackState.STATE_PLAYING) c.transportControls.pause()
+            else c.transportControls.play()
+        } else {
+            sendSystemMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            refreshFromSystemAndNotifications()
+        }
+    }
+
+    fun skipNext() {
+        val c = activeController
+        if (c != null) c.transportControls.skipToNext()
+        else sendSystemMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
+    }
+
+    fun skipPrevious() {
+        val c = activeController
+        if (c != null) c.transportControls.skipToPrevious()
+        else sendSystemMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+    }
+
+    fun seekTo(positionMs: Long) {
+        activeController?.transportControls?.seekTo(positionMs)
+    }
 }

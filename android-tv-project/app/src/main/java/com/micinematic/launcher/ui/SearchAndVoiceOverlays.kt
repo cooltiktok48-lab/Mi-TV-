@@ -147,11 +147,40 @@ fun SearchOverlay(
                     }
                 }
 
-                // Right: Live Results
+                // Right: Live Results (Featured Hero Result + Adaptive Streaming / App Matches)
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.weight(0.54f)
                 ) {
+                    val featuredApp = matchedApps.firstOrNull()
+                    if (featuredApp != null && q.isNotEmpty()) {
+                        item {
+                            Text("Featured Best Match", color = accentColor, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        item {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(accentColor.copy(alpha = 0.20f))
+                                    .border(1.dp, accentColor.copy(alpha = 0.7f), RoundedCornerShape(20.dp))
+                                    .padding(16.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(featuredApp.displayLabel, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                                    Text("Installed TV App · Press OK for direct launch", color = Color(0xCCCBD5E1), fontSize = 12.sp)
+                                }
+                                TvGlassButton("Open Now", selected = true, accentColor = accentColor) {
+                                    onSaveHistory(query.trim())
+                                    onLaunchApp(featuredApp)
+                                    onClose()
+                                }
+                            }
+                        }
+                    }
+
                     item {
                         Text("Applications (${matchedApps.size})", color = Color(0xCCFFFFFF), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     }
@@ -161,8 +190,12 @@ fun SearchOverlay(
                                 AppTileCard(
                                     app = app,
                                     appRepo = appRepo,
-                                    iconSizeDp = 52,
+                                    iconSizeDp = 56,
                                     showLabel = true,
+                                    selectedOnlyLabels = false,
+                                    iconShapeStyle = profile.iconShapeStyle,
+                                    tvOsGlossSheen = profile.tvOsGlossSheen,
+                                    customPreset = profile.customIconPresets[app.packageName],
                                     accentColor = accentColor
                                 ) {
                                     if (query.isNotBlank()) onSaveHistory(query.trim())
@@ -175,11 +208,11 @@ fun SearchOverlay(
 
                     if (matchedWatchlist.isNotEmpty()) {
                         item {
-                            Text("Watchlist Matches (${matchedWatchlist.size})", color = Color(0xCCFFFFFF), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Watchlist & Streaming Availability (${matchedWatchlist.size})", color = Color(0xCCFFFFFF), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                         }
                         items(matchedWatchlist, key = { it.id }) { item ->
                             TvGlassButton(
-                                label = "${item.title} · ${item.appName} (${item.availability})",
+                                label = "★ ${item.title} · ${item.appName} [Availability: ${item.availability}]",
                                 accentColor = accentColor,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
@@ -241,11 +274,11 @@ fun VoiceOverlay(
         Column(
             verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier
-                .widthIn(max = 760.dp)
+                .widthIn(max = 780.dp)
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(26.dp))
                 .background(Color(0xF50B101B))
-                .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(26.dp))
+                .border(1.dp, accentColor.copy(alpha = 0.45f), RoundedCornerShape(26.dp))
                 .padding(24.dp)
         ) {
             Row(
@@ -253,18 +286,47 @@ fun VoiceOverlay(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column {
-                    Text("Voice Assistant", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        text = when {
-                            micOffMode -> "Privacy Mode: Microphone Strictly OFF"
-                            listening -> "Microphone ACTIVE — Listening..."
-                            !hasMicPermission -> "Microphone Permission Not Granted"
-                            else -> "Microphone Idle · Temporary session history only"
-                        },
-                        color = if (micOffMode) Color(0xFFFCA5A5) else if (listening) Color(0xFF93C5FD) else Color(0xB3CBD5E1),
-                        fontSize = 13.sp
-                    )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    // Cinematic Glowing Glass Assistant Orb
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(
+                                if (micOffMode) Color(0x44EF4444)
+                                else if (listening) accentColor
+                                else accentColor.copy(alpha = 0.28f)
+                            )
+                            .border(
+                                width = 2.dp,
+                                color = if (listening) Color.White else accentColor.copy(alpha = 0.7f),
+                                shape = RoundedCornerShape(999.dp)
+                            )
+                    ) {
+                        Text(
+                            text = if (micOffMode) "✕" else if (listening) "◉" else "◎",
+                            color = Color.White,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Column {
+                        Text("Cinematic Glass Voice Assistant", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = when {
+                                micOffMode -> "Privacy Mode: Microphone Strictly OFF"
+                                listening -> "Glowing Orb ACTIVE — Listening (EN / HI / KN / GU)..."
+                                !hasMicPermission -> "Microphone Permission Not Granted"
+                                else -> "Ready · Multilingual Smart Mode · Session-only history"
+                            },
+                            color = if (micOffMode) Color(0xFFFCA5A5) else if (listening) Color(0xFF93C5FD) else Color(0xB3CBD5E1),
+                            fontSize = 12.sp
+                        )
+                    }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TvGlassButton(
@@ -282,7 +344,7 @@ fun VoiceOverlay(
                     TvGlassButton("Grant Mic Permission", selected = true, accentColor = accentColor, onClick = onRequestMicPermission)
                 } else if (!micOffMode) {
                     TvGlassButton(
-                        label = if (listening) "Stop Listening" else "Start Listening",
+                        label = if (listening) "Stop Listening" else "Speak Command",
                         selected = true,
                         danger = listening,
                         accentColor = accentColor,
@@ -290,8 +352,9 @@ fun VoiceOverlay(
                     )
                 }
                 TvGlassButton("Next Wallpaper", accentColor = accentColor) { onRunQuickCommand("next wallpaper") }
-                TvGlassButton("Screensaver", accentColor = accentColor) { onRunQuickCommand("screensaver") }
                 TvGlassButton("Play Music", accentColor = accentColor) { onRunQuickCommand("play music") }
+                TvGlassButton("Wi-Fi", accentColor = accentColor) { onRunQuickCommand("wifi") }
+                TvGlassButton("Screensaver", accentColor = accentColor) { onRunQuickCommand("screensaver") }
             }
 
             if (partialTranscript.isNotBlank()) {

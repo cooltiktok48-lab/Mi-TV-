@@ -160,7 +160,12 @@ class MainActivity : ComponentActivity() {
                 pendingSpokenCommand = pendingSpokenCommand.value,
                 hasMicPermission = voiceController.hasMicPermission(),
                 onConsumeSpokenCommand = { pendingSpokenCommand.value = null },
-                onSyncMicPrivacy = { micOff -> voiceController.setMicOffMode(micOff) },
+                onSyncMicPrivacy = { micOff ->
+                    voiceController.setMicOffMode(micOff)
+                },
+                onSyncVoiceLanguage = { lang ->
+                    voiceController.setLanguageMode(lang)
+                },
                 onEnterScreensaver = { screensaverActive.value = true },
                 onExitScreensaver = {
                     screensaverActive.value = false

@@ -23,7 +23,9 @@ data class LocalWallpaperEntry(
     val uriString: String,
     val title: String,
     val collection: WallpaperCollection,
-    val favorite: Boolean = false
+    val favorite: Boolean = false,
+    val accentHex: Long = 0xFF3B82F6L,
+    val clockAnchor: String = "DEPTH_CENTER"
 )
 
 class WallpaperRepository(private val context: Context) {

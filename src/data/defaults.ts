@@ -9,6 +9,28 @@ import {
 
 export const BUILTIN_WALLPAPERS: WallpaperItem[] = [
   {
+    id: 'wp-ramayana-epic',
+    title: 'Ramayana Sunrise Crest',
+    category: 'cinema',
+    src: '/src/assets/images/wallpaper_ramayana_epic_1795990255029.jpg',
+    favorite: true,
+    safeClockAnchor: 'top-center',
+    focalPoint: '50% 45%',
+    depthProfile: 'layered',
+    addedAt: 1735689598000,
+  },
+  {
+    id: 'wp-doomsday-epic',
+    title: 'Doomsday Cosmic Horizon',
+    category: 'cinema',
+    src: '/src/assets/images/wallpaper_doomsday_epic_1795990256683.jpg',
+    favorite: true,
+    safeClockAnchor: 'top-center',
+    focalPoint: '50% 44%',
+    depthProfile: 'layered',
+    addedAt: 1735689599000,
+  },
+  {
     id: 'wp-cinema-noir',
     title: 'Midnight Fjord Pavilion',
     category: 'cinema',
@@ -377,7 +399,7 @@ export function createProfile(
 }
 
 export function createInitialLauncherState(): LauncherState {
-  const defaultProfile = createProfile('profile-living-room', 'Living Room', '#2563EB', 'wp-cinema-noir');
+  const defaultProfile = createProfile('profile-living-room', 'Living Room', '#D97706', 'wp-ramayana-epic');
   return {
     activeProfileId: defaultProfile.id,
     profiles: [defaultProfile],

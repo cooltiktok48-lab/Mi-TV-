@@ -30,9 +30,9 @@ enum class SettingsTab(val label: String) {
     APPEARANCE("Appearance"),
     HOME_CLOCK("Home & Clock"),
     WALLPAPERS("Wallpapers"),
-    APPS("Apps"),
+    APPS("tvOS Icons & Apps"),
     PROFILES("Profiles"),
-    MUSIC("Music"),
+    MUSIC("Music & Notifications"),
     SEARCH("Search"),
     VOICE("Voice"),
     SYSTEM("System")
@@ -80,7 +80,7 @@ fun SettingsScreen(
         // Left 9-Section Settings Sidebar
         LazyColumn(
             verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.width(196.dp).fillMaxHeight()
+            modifier = Modifier.width(210.dp).fillMaxHeight()
         ) {
             items(SettingsTab.entries) { tab ->
                 TvGlassButton(
@@ -139,17 +139,28 @@ fun SettingsScreen(
                         )
                     }
                     item {
+                        TvToggleRow(
+                            title = "Automatic Wallpaper Color Theme Matching",
+                            subtitle = "Automatically adapt launcher accents and glow to the active wallpaper",
+                            checked = profile.autoThemeFromWallpaper,
+                            accentColor = accentColor
+                        ) { onUpdateProfile { copy(autoThemeFromWallpaper = !autoThemeFromWallpaper) } }
+                    }
+                    item {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Focus Accent Tone", color = Color(0xCCFFFFFF), fontSize = 14.sp)
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                listOf(
-                                    "Sapphire" to 0xFF3B82F6L,
-                                    "Ice Blue" to 0xFF0EA5E9L,
-                                    "Warm Amber" to 0xFFD97706L,
-                                    "Cinema Silver" to 0xFF64748BL
-                                ).forEach { (label, hex) ->
-                                    TvGlassButton(label, selected = profile.accentHex == hex, accentColor = Color(hex)) {
-                                        onUpdateProfile { copy(accentHex = hex) }
+                            Text("Manual Focus Accent Tone (when Auto Theme is Off)", color = Color(0xCCFFFFFF), fontSize = 14.sp)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                items(
+                                    listOf(
+                                        "Golden Amber" to 0xFFD97706L,
+                                        "Cosmic Emerald" to 0xFF10B981L,
+                                        "Sapphire" to 0xFF3B82F6L,
+                                        "Ice Blue" to 0xFF0EA5E9L,
+                                        "Cinema Silver" to 0xFF64748BL
+                                    )
+                                ) { (label, hex) ->
+                                    TvGlassButton(label, selected = !profile.autoThemeFromWallpaper && profile.accentHex == hex, accentColor = Color(hex)) {
+                                        onUpdateProfile { copy(autoThemeFromWallpaper = false, accentHex = hex) }
                                     }
                                 }
                             }
@@ -179,14 +190,29 @@ fun SettingsScreen(
                     }
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Clock Position (Adaptive Safe Zone avoids faces/subjects)", color = Color(0xCCFFFFFF), fontSize = 13.sp)
+                            Text("Clock Style (iPhone Lock-Screen Depth Effect vs Frosted Pill)", color = Color(0xCCFFFFFF), fontSize = 13.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                listOf(
+                                    "IPHONE_DEPTH" to "iPhone Depth-Effect Numbers",
+                                    "GLASS_PILL" to "Compact Frosted Glass Pill"
+                                ).forEach { (id, label) ->
+                                    TvGlassButton(label, selected = profile.clock.style == id, accentColor = accentColor) {
+                                        onUpdateProfile { copy(clock = clock.copy(style = id)) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Clock Position (Subject-Aware Depth Zone avoids faces/subjects)", color = Color(0xCCFFFFFF), fontSize = 13.sp)
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 items(
                                     listOf(
-                                        "AUTO" to "Auto Safe Zone",
+                                        "AUTO" to "Auto Subject-Aware",
+                                        "DEPTH_CENTER" to "Upper-Center Depth",
                                         "TOP_RIGHT" to "Top Right",
                                         "TOP_LEFT" to "Top Left",
-                                        "TOP_CENTER" to "Top Center",
                                         "MIDDLE_RIGHT" to "Middle Right"
                                     )
                                 ) { (id, label) ->
@@ -198,8 +224,41 @@ fun SettingsScreen(
                         }
                     }
                     item {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Clock Typography Weight", color = Color(0xCCFFFFFF), fontSize = 13.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(
+                                    "ULTRA_THIN" to "Ultra-Thin iOS",
+                                    "LIGHT" to "Light Cinema",
+                                    "MEDIUM" to "Medium Crisp",
+                                    "BOLD" to "Bold Studio"
+                                ).forEach { (code, label) ->
+                                    TvGlassButton(label, selected = profile.clock.fontWeightStyle == code, accentColor = accentColor) {
+                                        onUpdateProfile { copy(clock = clock.copy(fontWeightStyle = code)) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Clock Time-Change Animation Style", color = Color(0xCCFFFFFF), fontSize = 13.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(
+                                    "CROSSFADE" to "Smooth Crossfade",
+                                    "SLIDE" to "Vertical Flip",
+                                    "CRISP" to "Crisp Instant"
+                                ).forEach { (code, label) ->
+                                    TvGlassButton(label, selected = profile.clock.animationStyle == code, accentColor = accentColor) {
+                                        onUpdateProfile { copy(clock = clock.copy(animationStyle = code)) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    item {
                         TvStepperRow(
-                            title = "Clock Pill Size",
+                            title = "Clock Size",
                             valueText = "${(profile.clock.sizeScale * 100).toInt()}%",
                             accentColor = accentColor,
                             onDecrease = { onUpdateProfile { copy(clock = clock.copy(sizeScale = (clock.sizeScale - 0.1f).coerceIn(0.75f, 1.35f))) } },
@@ -213,6 +272,24 @@ fun SettingsScreen(
                             accentColor = accentColor,
                             onDecrease = { onUpdateProfile { copy(clock = clock.copy(glassAlpha = (clock.glassAlpha - 0.08f).coerceIn(0.16f, 0.85f))) } },
                             onIncrease = { onUpdateProfile { copy(clock = clock.copy(glassAlpha = (clock.glassAlpha + 0.08f).coerceIn(0.16f, 0.85f))) } }
+                        )
+                    }
+                    item {
+                        TvStepperRow(
+                            title = "Clock Border Visibility",
+                            valueText = "${(profile.clock.borderAlpha * 100).toInt()}%",
+                            accentColor = accentColor,
+                            onDecrease = { onUpdateProfile { copy(clock = clock.copy(borderAlpha = (clock.borderAlpha - 0.05f).coerceIn(0f, 0.50f))) } },
+                            onIncrease = { onUpdateProfile { copy(clock = clock.copy(borderAlpha = (clock.borderAlpha + 0.05f).coerceIn(0f, 0.50f))) } }
+                        )
+                    }
+                    item {
+                        TvStepperRow(
+                            title = "Clock Ambient Glow Intensity",
+                            valueText = "${(profile.clock.glowAlpha * 100).toInt()}%",
+                            accentColor = accentColor,
+                            onDecrease = { onUpdateProfile { copy(clock = clock.copy(glowAlpha = (clock.glowAlpha - 0.08f).coerceIn(0f, 0.80f))) } },
+                            onIncrease = { onUpdateProfile { copy(clock = clock.copy(glowAlpha = (clock.glowAlpha + 0.08f).coerceIn(0f, 0.80f))) } }
                         )
                     }
                     item {
@@ -233,26 +310,9 @@ fun SettingsScreen(
                         ) { onUpdateProfile { copy(clock = clock.copy(depthCoupled = !clock.depthCoupled)) } }
                     }
                     item {
-                        TvStepperRow(
-                            title = "Favorite App Icon Size",
-                            valueText = "${profile.iconSizeDp} dp",
-                            accentColor = accentColor,
-                            onDecrease = { onUpdateProfile { copy(iconSizeDp = (iconSizeDp - 8).coerceIn(48, 84)) } },
-                            onIncrease = { onUpdateProfile { copy(iconSizeDp = (iconSizeDp + 8).coerceIn(48, 84)) } }
-                        )
-                    }
-                    item {
-                        TvToggleRow(
-                            title = "Show App Labels on Home",
-                            subtitle = "Hide names for an ultra-minimal wallpaper look",
-                            checked = profile.showAppLabels,
-                            accentColor = accentColor
-                        ) { onUpdateProfile { copy(showAppLabels = !showAppLabels) } }
-                    }
-                    item {
                         TvToggleRow(
                             title = "Show Compact Music Widget on Home",
-                            subtitle = "Displays active track and quick remote controls",
+                            subtitle = "Displays active track and direct Previous / Play-Pause / Next remote controls",
                             checked = profile.showMusicWidget,
                             accentColor = accentColor
                         ) { onUpdateProfile { copy(showMusicWidget = !showMusicWidget) } }
@@ -449,13 +509,87 @@ fun SettingsScreen(
                 }
 
                 SettingsTab.APPS -> {
-                    item { Text("Apps Drawer Preferences", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold) }
                     item {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            listOf(4, 5, 6).forEach { cols ->
-                                TvGlassButton("$cols Columns", selected = profile.drawerColumns == cols, accentColor = accentColor) {
-                                    onUpdateProfile { copy(drawerColumns = cols) }
+                        Text("Apple tvOS App Icons & Drawer Preferences", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("App Icon Shape Style (Apple TV tvOS Look)", color = Color(0xCCFFFFFF), fontSize = 13.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                listOf(
+                                    "TVOS_WIDE" to "Apple tvOS Widescreen Card (16:10)",
+                                    "TVOS_SQUIRCLE" to "Apple tvOS Continuous Squircle",
+                                    "CLASSIC_GLASS" to "Frosted Glass Card"
+                                ).forEach { (code, label) ->
+                                    TvGlassButton(label, selected = profile.iconShapeStyle == code, accentColor = accentColor) {
+                                        onUpdateProfile { copy(iconShapeStyle = code) }
+                                    }
                                 }
+                            }
+                        }
+                    }
+                    item {
+                        TvToggleRow(
+                            title = "Apple tvOS Glossy Specular Glass Sheen",
+                            subtitle = "Adds a top-edge glossy glass reflection and 3D depth rim to all app icons",
+                            checked = profile.tvOsGlossSheen,
+                            accentColor = accentColor
+                        ) { onUpdateProfile { copy(tvOsGlossSheen = !tvOsGlossSheen) } }
+                    }
+                    item {
+                        TvStepperRow(
+                            title = "tvOS App Icon Card Height",
+                            valueText = "${profile.iconSizeDp} dp",
+                            accentColor = accentColor,
+                            onDecrease = { onUpdateProfile { copy(iconSizeDp = (iconSizeDp - 6).coerceIn(52, 88)) } },
+                            onIncrease = { onUpdateProfile { copy(iconSizeDp = (iconSizeDp + 6).coerceIn(52, 88)) } }
+                        )
+                    }
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Home App Label Display Mode", color = Color(0xCCFFFFFF), fontSize = 13.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                TvGlassButton(
+                                    label = "Selected Only (Clean Uncluttered Dock)",
+                                    selected = profile.showAppLabels && profile.appLabelMode == "SELECTED_ONLY",
+                                    accentColor = accentColor
+                                ) {
+                                    onUpdateProfile { copy(showAppLabels = true, appLabelMode = "SELECTED_ONLY") }
+                                }
+                                TvGlassButton(
+                                    label = "Always Visible",
+                                    selected = profile.showAppLabels && profile.appLabelMode == "ALWAYS",
+                                    accentColor = accentColor
+                                ) {
+                                    onUpdateProfile { copy(showAppLabels = true, appLabelMode = "ALWAYS") }
+                                }
+                                TvGlassButton(
+                                    label = "Hidden",
+                                    selected = !profile.showAppLabels,
+                                    accentColor = accentColor
+                                ) {
+                                    onUpdateProfile { copy(showAppLabels = false) }
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Apps Drawer Grid Columns", color = Color(0xCCFFFFFF), fontSize = 13.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                listOf(4, 5, 6).forEach { cols ->
+                                    TvGlassButton("$cols Columns", selected = profile.drawerColumns == cols, accentColor = accentColor) {
+                                        onUpdateProfile { copy(drawerColumns = cols) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (profile.customIconPresets.isNotEmpty()) {
+                        item {
+                            TvGlassButton("Reset All Custom tvOS Icon Themes (${profile.customIconPresets.size})", danger = true) {
+                                onUpdateProfile { copy(customIconPresets = emptyMap()) }
+                                statusNotice = "Restored automatic tvOS brand colors for all apps."
                             }
                         }
                     }
@@ -464,7 +598,7 @@ fun SettingsScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Hidden Applications (${hidden.size})", color = Color(0xCCFFFFFF), fontSize = 14.sp)
                             if (hidden.isEmpty()) {
-                                Text("No hidden apps. Open Apps -> Customize Apps to hide or restore apps.", color = Color(0x99CBD5E1), fontSize = 13.sp)
+                                Text("No hidden apps. Open Apps -> Customize Icons (or long-press OK on any app) to customize or hide apps.", color = Color(0x99CBD5E1), fontSize = 13.sp)
                             } else {
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     items(hidden, key = { it.packageName }) { app ->
@@ -493,7 +627,45 @@ fun SettingsScreen(
                 }
 
                 SettingsTab.MUSIC -> {
-                    item { Text("Music Widget & Full-Screen Player", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold) }
+                    val notifGranted = mediaBridge.isNotificationListenerEnabled()
+                    item { Text("Music Player & Notification Access", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold) }
+                    item {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(if (notifGranted) Color(0x2810B981) else Color(0x38D97706))
+                                .border(1.dp, if (notifGranted) Color(0xFF10B981) else Color(0xFFF59E0B), RoundedCornerShape(16.dp))
+                                .padding(16.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
+                                Text(
+                                    text = if (notifGranted) "● Notification Access is GRANTED"
+                                    else "🔔 Notification Access Required for Live TV Music Player",
+                                    color = Color.White,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Grant Notification Access to MI CINEMATIC LAUNCHER so the Home music widget and full-screen player can read live song titles, artists, album art, and control playback from Spotify, YouTube Music, or JioSaavn.",
+                                    color = Color(0xFFE2E8F0),
+                                    fontSize = 12.sp
+                                )
+                            }
+                            TvGlassButton(
+                                label = if (notifGranted) "Manage Access" else "Grant Notification Access",
+                                selected = !notifGranted,
+                                accentColor = if (notifGranted) accentColor else Color(0xFFF59E0B)
+                            ) {
+                                mediaBridge.openNotificationAccessSettings()
+                                    .onSuccess { hint -> statusNotice = hint }
+                                    .onFailure { err -> statusNotice = err.message }
+                            }
+                        }
+                    }
                     item {
                         TvToggleRow(
                             title = "Show Music Widget on Home",
@@ -505,12 +677,7 @@ fun SettingsScreen(
                     item {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             TvGlassButton("Open Full-Screen Music Player", selected = true, accentColor = accentColor, onClick = onOpenMusicPlayer)
-                            TvGlassButton("Notification Access Settings", accentColor = accentColor) {
-                                mediaBridge.openNotificationAccessSettings().onFailure {
-                                    statusNotice = "Notification listener settings are restricted by this TV firmware. You can grant it via ADB."
-                                }
-                            }
-                            TvGlassButton("Refresh Session", accentColor = accentColor) {
+                            TvGlassButton("Check / Refresh Session", accentColor = accentColor) {
                                 mediaBridge.startObserving()
                                 statusNotice = if (mediaBridge.isNotificationListenerEnabled()) "Notification Access is ENABLED." else "Notification Access is NOT enabled yet."
                             }
@@ -564,6 +731,26 @@ fun SettingsScreen(
                         )
                     }
                     item {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Voice Recognition Language Mode", color = Color(0xCCFFFFFF), fontSize = 13.sp)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(
+                                    listOf(
+                                        "MULTILINGUAL" to "Multilingual Smart (EN / HI / KN / GU)",
+                                        "EN" to "English (India/US)",
+                                        "HI" to "Hindi (हिन्दी)",
+                                        "KN" to "Kannada (ಕನ್ನಡ)",
+                                        "GU" to "Gujarati (ગુજરાતી)"
+                                    )
+                                ) { (code, label) ->
+                                    TvGlassButton(label, selected = profile.voiceLanguage == code, accentColor = accentColor) {
+                                        onUpdateProfile { copy(voiceLanguage = code) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    item {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             TvGlassButton("Request Mic Permission", accentColor = accentColor, onClick = onRequestMicPermission)
                             TvGlassButton("Clear Session History", accentColor = accentColor) {
@@ -575,12 +762,17 @@ fun SettingsScreen(
                 }
 
                 SettingsTab.SYSTEM -> {
-                    item { Text("System & Quick Settings", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold) }
+                    item { Text("System, Permissions & Quick Settings", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold) }
                     item {
-                        // Explicitly Wi-Fi & Android System Settings ONLY (no Bluetooth shortcut)
+                        // Explicitly Wi-Fi, Notification Access, and Android System Settings (no Bluetooth shortcut)
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             TvGlassButton("Wi-Fi Settings", selected = true, accentColor = accentColor) {
                                 quickSettings.openWifiSettings().onFailure { statusNotice = it.message }
+                            }
+                            TvGlassButton("🔔 Notification Access (Music)", accentColor = Color(0xFFF59E0B)) {
+                                mediaBridge.openNotificationAccessSettings()
+                                    .onSuccess { hint -> statusNotice = hint }
+                                    .onFailure { err -> statusNotice = err.message }
                             }
                             TvGlassButton("Android System Settings", accentColor = accentColor) {
                                 quickSettings.openAndroidSystemSettings().onFailure { statusNotice = it.message }

@@ -40,6 +40,12 @@ fun MusicPlayerScreen(
     onScanLocalAudio: () -> Unit,
     onClose: () -> Unit
 ) {
+    var noticeBanner by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        mediaBridge.startObserving()
+    }
+
     LaunchedEffect(localAudioState.isPlaying) {
         while (localAudioState.isPlaying) {
             localAudioPlayer.pollPosition()
@@ -48,10 +54,10 @@ fun MusicPlayerScreen(
     }
 
     val usingExternalSession = mediaState.hasActiveSession
-    val title = if (usingExternalSession) mediaState.title
-    else localAudioState.currentTrack?.title ?: "Music Player"
-    val artist = if (usingExternalSession) mediaState.artist.ifBlank { mediaState.sourcePackage.orEmpty() }
-    else localAudioState.currentTrack?.artist ?: "No Active Session"
+    val title = if (usingExternalSession && mediaState.title.isNotBlank()) mediaState.title
+    else localAudioState.currentTrack?.title ?: "Cinematic Music Player"
+    val artist = if (usingExternalSession) mediaState.artist.ifBlank { mediaState.sourcePackage ?: "TV Media App" }
+    else localAudioState.currentTrack?.artist ?: if (mediaState.permissionGranted) "Ready for TV Playback" else "Notification Access Needed for External Music Apps"
     val album = if (usingExternalSession) mediaState.album
     else localAudioState.currentTrack?.album ?: ""
     val isPlaying = if (usingExternalSession) mediaState.isPlaying else localAudioState.isPlaying
@@ -88,46 +94,134 @@ fun MusicPlayerScreen(
 
         Column(
             verticalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 32.dp)
+            modifier = Modifier.fillMaxSize().padding(horizontal = 44.dp, vertical = 28.dp)
         ) {
-            // Top Bar
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = if (usingExternalSession) "Now Playing · ${mediaState.sourcePackage ?: "Media Session"}"
-                    else "Cinematic Music Player",
-                    color = Color.White,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TvGlassButton("Notification Access", accentColor = accentColor) {
-                        mediaBridge.openNotificationAccessSettings()
+            // Top Bar + Live Notification Access Status
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = if (usingExternalSession) "Now Playing · ${mediaState.sourcePackage ?: "TV Media"}"
+                            else "Cinematic Music Player",
+                            color = Color.White,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (mediaState.permissionGranted) Color(0x3310B981) else Color(0x3DF59E0B))
+                                .border(
+                                    1.dp,
+                                    if (mediaState.permissionGranted) Color(0xFF10B981) else Color(0xFFF59E0B),
+                                    RoundedCornerShape(999.dp)
+                                )
+                                .padding(horizontal = 12.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = if (mediaState.permissionGranted) "● Notification Access: Granted"
+                                else "🔔 Notification Access: Not Granted",
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
-                    TvGlassButton("Refresh Session", accentColor = accentColor) {
-                        mediaBridge.startObserving()
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        TvGlassButton(
+                            label = if (mediaState.permissionGranted) "Notification Settings" else "🔔 Grant Notification Access",
+                            selected = !mediaState.permissionGranted,
+                            accentColor = if (mediaState.permissionGranted) accentColor else Color(0xFFF59E0B)
+                        ) {
+                            mediaBridge.openNotificationAccessSettings()
+                                .onSuccess { hint -> noticeBanner = hint }
+                                .onFailure { err -> noticeBanner = err.message }
+                        }
+                        TvGlassButton("Refresh Session", accentColor = accentColor) {
+                            mediaBridge.startObserving()
+                            noticeBanner = if (mediaBridge.isNotificationListenerEnabled()) {
+                                "Notification Access is active and connected."
+                            } else {
+                                "Notification Access is still OFF. Enable MI CINEMATIC LAUNCHER in Notification Access settings."
+                            }
+                        }
+                        if (!hasAudioPermission) {
+                            TvGlassButton("Scan Local Music", accentColor = accentColor, onClick = onRequestAudioPermission)
+                        } else {
+                            TvGlassButton("Refresh Local Audio", accentColor = accentColor, onClick = onScanLocalAudio)
+                        }
+                        TvGlassButton("Back to Home", selected = true, accentColor = accentColor, onClick = onClose)
                     }
-                    if (!hasAudioPermission) {
-                        TvGlassButton("Scan Local Music", accentColor = accentColor, onClick = onRequestAudioPermission)
-                    } else {
-                        TvGlassButton("Refresh Local Audio", accentColor = accentColor, onClick = onScanLocalAudio)
+                }
+
+                // Prominent Notification Access Onboarding Banner when Not Granted
+                if (!mediaState.permissionGranted) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0x38D97706))
+                            .border(1.dp, Color(0xFFF59E0B), RoundedCornerShape(16.dp))
+                            .padding(horizontal = 18.dp, vertical = 12.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
+                            Text(
+                                text = "Grant Notification Access for Live Song Metadata & Album Art",
+                                color = Color.White,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Press 'Grant Notification Access' and switch ON 'MI CINEMATIC LAUNCHER' (Settings → Apps → Special app access → Notification access) so the player syncs with Spotify, YouTube Music, or JioSaavn.",
+                                color = Color(0xFFE2E8F0),
+                                fontSize = 12.sp
+                            )
+                        }
+                        TvGlassButton(
+                            label = "Allow Notification Access",
+                            selected = true,
+                            accentColor = Color(0xFFF59E0B)
+                        ) {
+                            mediaBridge.openNotificationAccessSettings()
+                                .onSuccess { hint -> noticeBanner = hint }
+                                .onFailure { err -> noticeBanner = err.message }
+                        }
                     }
-                    TvGlassButton("Back to Launcher", selected = true, accentColor = accentColor, onClick = onClose)
+                }
+
+                noticeBanner?.let { msg ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(accentColor.copy(alpha = 0.22f))
+                            .border(1.dp, accentColor.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                    ) {
+                        Text(text = msg, color = Color.White, fontSize = 12.sp)
+                    }
                 }
             }
 
             // Center Stage: Large Album Artwork + Track Info + Controls
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(42.dp),
-                modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)
+                horizontalArrangement = Arrangement.spacedBy(38.dp),
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(250.dp)
+                        .size(228.dp)
                         .clip(RoundedCornerShape(26.dp))
                         .background(Color(0xFF0E1525))
                         .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(26.dp))
@@ -150,13 +244,13 @@ fun MusicPlayerScreen(
                 }
 
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(
                         text = title,
                         color = Color.White,
-                        fontSize = 32.sp,
+                        fontSize = 30.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
@@ -164,7 +258,7 @@ fun MusicPlayerScreen(
                     Text(
                         text = if (album.isNotBlank()) "$artist · $album" else artist,
                         color = Color(0xCCCBD5E1),
-                        fontSize = 16.sp,
+                        fontSize = 15.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -208,8 +302,8 @@ fun MusicPlayerScreen(
 
                     // Remote Transport Controls
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        TvGlassButton("Previous", accentColor = accentColor) {
-                            if (usingExternalSession) mediaBridge.skipPrevious()
+                        TvGlassButton("⏮ Previous", accentColor = accentColor) {
+                            if (usingExternalSession || localAudioState.tracks.isEmpty()) mediaBridge.skipPrevious()
                             else localAudioPlayer.skipPrevious()
                         }
                         TvGlassButton("-10s", accentColor = accentColor) {
@@ -220,11 +314,11 @@ fun MusicPlayerScreen(
                             }
                         }
                         TvGlassButton(
-                            label = if (isPlaying) "Pause" else "Play",
+                            label = if (isPlaying) "⏸ Pause" else "▶ Play",
                             selected = true,
                             accentColor = accentColor
                         ) {
-                            if (usingExternalSession) mediaBridge.togglePlayPause()
+                            if (usingExternalSession || localAudioState.tracks.isEmpty()) mediaBridge.togglePlayPause()
                             else localAudioPlayer.togglePlayPause()
                         }
                         TvGlassButton("+10s", accentColor = accentColor) {
@@ -234,8 +328,8 @@ fun MusicPlayerScreen(
                                 localAudioPlayer.seekBy(10_000L)
                             }
                         }
-                        TvGlassButton("Next", accentColor = accentColor) {
-                            if (usingExternalSession) mediaBridge.skipNext()
+                        TvGlassButton("Next ⏭", accentColor = accentColor) {
+                            if (usingExternalSession || localAudioState.tracks.isEmpty()) mediaBridge.skipNext()
                             else localAudioPlayer.skipNext()
                         }
                     }
