@@ -65,6 +65,10 @@ const WallpaperThumb: React.FC<{ wp: WallpaperItem }> = ({ wp }) => {
     };
   }, [wp.id, wp.src, wp.isLocal, wp.localKey]);
 
+  if (!src) {
+    return <div className="w-full h-full bg-slate-900" />;
+  }
+
   return (
     <img
       src={src}

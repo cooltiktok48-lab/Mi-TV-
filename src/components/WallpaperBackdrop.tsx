@@ -93,7 +93,7 @@ export const WallpaperBackdrop: React.FC<WallpaperBackdropProps> = ({
           filter: blurPx > 0 ? `blur(${blurPx}px)` : undefined,
         }}
       >
-        {!imgError ? (
+        {!imgError && resolvedSrc ? (
           <img
             key={wallpaper.id}
             src={resolvedSrc}

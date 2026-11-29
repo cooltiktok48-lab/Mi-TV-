@@ -95,13 +95,9 @@ android {
             isMinifyEnabled = false
         }
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
-            )
-            // Configure release signing via environment variables in CI or local keystore.properties
+            isMinifyEnabled = false
+            isShrinkResources = false
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 
@@ -1573,14 +1569,14 @@ jobs:
       - name: Build Debug APK
         run: gradle :app:assembleDebug --stacktrace
 
-      - name: Build Release Unsigned APK
-        run: gradle :app:assembleRelease --stacktrace
-
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: mi-cinematic-launcher-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+
+      - name: Build Release APK
+        run: gradle :app:assembleRelease --stacktrace
 
       - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
