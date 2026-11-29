@@ -1,0 +1,6 @@
+{
+  "name": "MI CINEMATIC LAUNCHER",
+  "description": "Cinematic Android TV launcher with frosted-glass Dynamic Island clock, local wallpaper manager, 2.5D depth parallax, music player, family profiles, and full Kotlin Android TV source project.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

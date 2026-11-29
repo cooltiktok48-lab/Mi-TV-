@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.MiCinematicLauncher" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#05070C</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowOverscan">true</item>
+    </style>
+</resources>
