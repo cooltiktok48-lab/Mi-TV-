@@ -13,10 +13,15 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
@@ -26,6 +31,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -41,7 +47,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-enum class TvTab { HOME, WATCHLIST, APPS, SETTINGS }
+enum class TvTab { HOME, APPS, WATCHLIST, SETTINGS }
 
 @Composable
 fun LauncherRootScreen(
@@ -78,6 +84,7 @@ fun LauncherRootScreen(
     onIconsMutated: () -> Unit,
     onOverlayStateChanged: (hasOverlay: Boolean, closeOverlay: () -> Unit) -> Unit
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val persistedState by profileStore.stateFlow.collectAsState(initial = PersistedLauncherState())
     val activeProfile = persistedState.activeProfile()
@@ -90,15 +97,16 @@ fun LauncherRootScreen(
     var showSearch by remember { mutableStateOf(false) }
     var showVoice by remember { mutableStateOf(false) }
     var showProfiles by remember { mutableStateOf(false) }
-    var reorderHomeMode by remember { mutableStateOf(false) }
     var homeCustomizeApp by remember { mutableStateOf<InstalledTvApp?>(null) }
     var homeRenamingApp by remember { mutableStateOf<InstalledTvApp?>(null) }
     var focusedFavIndex by remember { mutableIntStateOf(0) }
     var formattedClock by remember { mutableStateOf(format12HourTime()) }
     var homeToast by remember { mutableStateOf<String?>(null) }
+    var musicLiked by remember { mutableStateOf(false) }
+    var musicShuffle by remember { mutableStateOf(false) }
+    var musicRepeat by remember { mutableStateOf(false) }
 
-    // Local Image Gallery Picker (works reliably on Mi TV Android 9 even without DocumentsUI)
-    var localPickerMode by remember { mutableStateOf<String?>(null) } // "WALLPAPER" or "ICON:<pkg>"
+    var localPickerMode by remember { mutableStateOf<String?>(null) }
     var localPickerCollection by remember { mutableStateOf(WallpaperCollection.CUSTOM) }
     var scannedImages by remember { mutableStateOf<List<DeviceImageItem>>(emptyList()) }
     var pendingVoiceConfirm by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
@@ -106,7 +114,13 @@ fun LauncherRootScreen(
     val activeWallpaper = persistedState.wallpapers.firstOrNull { it.id == activeProfile.activeWallpaperId }
         ?: persistedState.wallpapers.firstOrNull()
 
-    // Automatic wallpaper theme color matching (or manual accent override)
+    // Automatic Subject Depth & Foreground Cutout Analysis (Places iPhone Lock-Screen Clock BEHIND Lord Ram & Sita or any wallpaper subject!)
+    var depthAnalysis by remember { mutableStateOf<WallpaperDepthAnalysis?>(null) }
+    LaunchedEffect(activeWallpaper?.id, activeWallpaper?.uriString) {
+        val wp = activeWallpaper ?: return@LaunchedEffect
+        depthAnalysis = SubjectDepthEngine.analyzeWallpaper(context, wp.id, wp.uriString)
+    }
+
     val effectiveAccentHex = if (activeProfile.autoThemeFromWallpaper && activeWallpaper != null) {
         activeWallpaper.accentHex
     } else {
@@ -118,7 +132,6 @@ fun LauncherRootScreen(
         appRepo.discoverInstalledApps(activeProfile.customLabels)
     }
 
-    // Keep local audio list refreshed when storage permission granted
     LaunchedEffect(mediaPermissionTick) {
         if (mediaScanner.hasAudioPermission()) {
             localAudioPlayer.setTracks(mediaScanner.scanLocalAudio())
@@ -128,13 +141,11 @@ fun LauncherRootScreen(
         }
     }
 
-    // Sync microphone privacy mode and language strictly to TvVoiceController
     LaunchedEffect(activeProfile.micOffMode, activeProfile.voiceLanguage) {
         onSyncMicPrivacy(activeProfile.micOffMode)
         onSyncVoiceLanguage(activeProfile.voiceLanguage)
     }
 
-    // Register back-button handler cleanly with MainActivity
     val anyOverlay = showMusicPlayer || showSearch || showVoice || showProfiles ||
         localPickerMode != null || homeCustomizeApp != null || homeRenamingApp != null || activeTab != TvTab.HOME
     LaunchedEffect(
@@ -162,7 +173,6 @@ fun LauncherRootScreen(
         }
     }
 
-    // Live 12-hour AM/PM clock ticker (no date, no day)
     LaunchedEffect(Unit) {
         while (true) {
             formattedClock = format12HourTime()
@@ -170,15 +180,13 @@ fun LauncherRootScreen(
         }
     }
 
-    // Auto-clear brief toast messages
     LaunchedEffect(homeToast) {
         if (homeToast != null) {
-            delay(4000L)
+            delay(3800L)
             homeToast = null
         }
     }
 
-    // Idle wallpaper-only screensaver watcher
     LaunchedEffect(lastInteractionMs, activeProfile.screensaverTimeoutSec, screensaverActive) {
         val timeout = activeProfile.screensaverTimeoutSec
         if (timeout > 0 && !screensaverActive) {
@@ -189,9 +197,8 @@ fun LauncherRootScreen(
         }
     }
 
-    // Stable 2.5D parallax motion tied smoothly to D-pad focus (restrained, never shaking)
     val parallaxX by animateFloatAsState(
-        targetValue = if (activeProfile.depthEnabled) (focusedFavIndex - 2) * -10f * activeProfile.depthIntensity else 0f,
+        targetValue = if (activeProfile.depthEnabled) (focusedFavIndex - 3) * -8f * activeProfile.depthIntensity else 0f,
         animationSpec = tween(durationMillis = 560),
         label = "parallaxX"
     )
@@ -223,7 +230,7 @@ fun LauncherRootScreen(
     }
 
     fun cycleTvOsIconShape() {
-        val order = listOf("TVOS_WIDE", "TVOS_SQUIRCLE", "CLASSIC_GLASS")
+        val order = listOf("TVOS_SQUIRCLE", "TVOS_WIDE", "CLASSIC_GLASS")
         val next = order[(order.indexOf(activeProfile.iconShapeStyle) + 1) % order.size]
         scope.launch {
             profileStore.updateActiveProfile { copy(iconShapeStyle = next) }
@@ -316,7 +323,6 @@ fun LauncherRootScreen(
         onRecordVoiceExchange(raw, reply, activeProfile.voiceSpeechRate)
     }
 
-    // Execute real SpeechRecognizer final transcripts when received
     LaunchedEffect(pendingSpokenCommand) {
         val item = pendingSpokenCommand ?: return@LaunchedEffect
         executeVoiceCommand(item.second)
@@ -329,7 +335,9 @@ fun LauncherRootScreen(
             .background(Color(0xFF05070C))
             .clickable(enabled = screensaverActive) { onExitScreensaver() }
     ) {
-        // FULL-SCREEN CINEMATIC WALLPAPER + STABLE 2.5D DEPTH ENGINE
+        // =========================================================================
+        // LAYER 1 (BACK): FULL-SCREEN CINEMATIC WALLPAPER
+        // =========================================================================
         if (activeWallpaper != null) {
             AsyncImage(
                 model = activeWallpaper.uriString,
@@ -338,30 +346,71 @@ fun LauncherRootScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        val s = if (activeProfile.depthEnabled) 1.05f + (activeProfile.depthIntensity * 0.03f) else 1f
+                        val s = if (activeProfile.depthEnabled) 1.04f + (activeProfile.depthIntensity * 0.02f) else 1f
                         scaleX = s
                         scaleY = s
                         translationX = parallaxX
                     }
-                    .blur(if (activeTab == TvTab.HOME && !screensaverActive) activeProfile.wallpaperBlurDp.dp else if (screensaverActive) 0.dp else 10.dp)
+                    .blur(if (activeTab == TvTab.HOME && !screensaverActive) activeProfile.wallpaperBlurDp.dp else if (screensaverActive) 0.dp else 12.dp)
             )
         }
 
-        // Foreground atmospheric depth vignette plane
-        if (activeProfile.depthEnabled) {
-            Box(
+        // =========================================================================
+        // LAYER 2 (MIDDLE DEPTH PLANE): IPHONE LOCK-SCREEN CLOCK + DYNAMIC ISLAND
+        // Automatically positioned BEHIND the main subjects (Lord Ram & Sita or any hero!)
+        // =========================================================================
+        if (activeTab == TvTab.HOME && !screensaverActive && !showMusicPlayer && activeProfile.clock.visible) {
+            val subjectCenterX = depthAnalysis?.subjectCenterXFraction ?: 0.395f
+            val horizontalBias = ((subjectCenterX - 0.5f) * 2f).coerceIn(-0.65f, 0.65f)
+            val resolvedAlignment = when (activeProfile.clock.anchor) {
+                "TOP_LEFT" -> Alignment.TopStart
+                "TOP_RIGHT" -> Alignment.TopEnd
+                "TOP_CENTER" -> Alignment.TopCenter
+                "MIDDLE_RIGHT" -> Alignment.CenterEnd
+                else -> BiasAlignment(horizontalBias = horizontalBias, verticalBias = -1f)
+            }
+
+            DynamicIslandClockPill(
+                formattedTime = formattedClock,
+                config = activeProfile.clock,
+                accentColor = accentColor,
+                parallaxX = parallaxX,
+                mediaPlaying = mediaState.isPlaying || localAudioState.isPlaying,
+                mediaTitle = if (mediaState.hasActiveSession) mediaState.title else localAudioState.currentTrack?.title.orEmpty(),
+                modifier = Modifier
+                    .align(resolvedAlignment)
+                    .padding(top = 26.dp)
+            ) {
+                settingsInitialTab = SettingsTab.HOME_CLOCK
+                activeTab = TvTab.SETTINGS
+            }
+        }
+
+        // =========================================================================
+        // LAYER 3 (FOREGROUND SUBJECT CUTOUT): LORD RAM & SITA / MAIN SUBJECTS
+        // Drawn directly ON TOP OF the lower part of the iPhone clock digits!
+        // =========================================================================
+        val cutoutBmp = depthAnalysis?.foregroundCutout
+        if (activeTab == TvTab.HOME && !screensaverActive && !showMusicPlayer &&
+            activeProfile.clock.visible && activeProfile.clock.style == "IPHONE_DEPTH" &&
+            cutoutBmp != null && activeProfile.wallpaperBlurDp < 1f
+        ) {
+            Image(
+                bitmap = cutoutBmp.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer { translationX = parallaxX * -0.35f }
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(Color.Transparent, Color(0x5205070C))
-                        )
-                    )
+                    .graphicsLayer {
+                        val s = if (activeProfile.depthEnabled) 1.04f + (activeProfile.depthIntensity * 0.02f) else 1f
+                        scaleX = s
+                        scaleY = s
+                        translationX = parallaxX
+                    }
             )
         }
 
-        // Measured readability scrim (completely removed during Wallpaper-Only Idle Screensaver)
+        // Bottom Vignette Scrim so the 3D Frosted Glass Dock & Slider Dots pop cleanly (Photo 4)
         AnimatedVisibility(visible = !screensaverActive, enter = fadeIn(tween(260)), exit = fadeOut(tween(420))) {
             Box(
                 modifier = Modifier
@@ -369,16 +418,19 @@ fun LauncherRootScreen(
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                Color(0x8805070C),
-                                Color(0x1405070C),
-                                Color(0xD905070C)
+                                Color(0x4205070C),
+                                Color.Transparent,
+                                Color(0x2205070C),
+                                Color(0xCC04060B)
                             )
                         )
                     )
             )
         }
 
-        // MAIN LAUNCHER UI (100% HIDDEN DURING WALLPAPER-ONLY IDLE SCREENSAVER)
+        // =========================================================================
+        // LAYER 4: PHOTO 4 CINEMATIC HOME UI & PAGES
+        // =========================================================================
         AnimatedVisibility(
             visible = !screensaverActive && !showMusicPlayer,
             enter = fadeIn(tween(240)),
@@ -387,103 +439,469 @@ fun LauncherRootScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 40.dp, vertical = 26.dp)
+                    .padding(horizontal = 36.dp, vertical = 22.dp)
             ) {
-                // TOP NAVIGATION BAR + SMART DYNAMIC ISLAND + TOP-RIGHT MINI CONTROL PANEL
+                // TOP BAR (Exact match to Photo 4: Left "MI" logo, Right Search | Settings | Wi-Fi | Time)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth().align(Alignment.TopStart)
                 ) {
+                    // Left: Geometric "MI" Logo + Optional Back to Home pill when on another page
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        TvTab.entries.forEach { tab ->
-                            val selected = tab == activeTab
-                            TvGlassButton(
-                                label = tab.name.lowercase().replaceFirstChar { it.uppercase() },
-                                selected = selected,
-                                accentColor = accentColor
+                        var miLogoFocused by remember { mutableStateOf(false) }
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (miLogoFocused) Color(0x33FFFFFF) else Color.Transparent)
+                                .onFocusChanged { miLogoFocused = it.isFocused }
+                                .focusable()
+                                .clickable {
+                                    if (activeTab != TvTab.HOME) activeTab = TvTab.HOME
+                                    else rotateWallpaper(1)
+                                }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = "MI",
+                                color = Color.White,
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 1.sp
+                            )
+                        }
+
+                        if (activeTab != TvTab.HOME) {
+                            TvIconButton(
+                                icon = Icons.Rounded.Home,
+                                contentDescription = "Back to Home",
+                                sizeDp = 36.dp,
+                                iconSizeDp = 18.dp
+                            ) { activeTab = TvTab.HOME }
+                        }
+                    }
+
+                    // Right: Clean Icon-Only Controls (Search | Settings | Wi-Fi | Voice | Time) — Photo 4
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        TvIconButton(
+                            icon = Icons.Rounded.Search,
+                            contentDescription = "Search",
+                            sizeDp = 38.dp,
+                            iconSizeDp = 20.dp,
+                            containerColor = Color.Transparent
+                        ) { showSearch = true }
+
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .height(18.dp)
+                                .background(Color.White.copy(alpha = 0.28f))
+                        )
+
+                        TvIconButton(
+                            icon = Icons.Rounded.Settings,
+                            contentDescription = "Settings",
+                            sizeDp = 38.dp,
+                            iconSizeDp = 20.dp,
+                            containerColor = Color.Transparent,
+                            selected = activeTab == TvTab.SETTINGS
+                        ) {
+                            activeTab = if (activeTab == TvTab.SETTINGS) TvTab.HOME else TvTab.SETTINGS
+                        }
+
+                        TvIconButton(
+                            icon = Icons.Rounded.Wifi,
+                            contentDescription = "Wi-Fi Settings",
+                            sizeDp = 38.dp,
+                            iconSizeDp = 20.dp,
+                            containerColor = Color.Transparent
+                        ) {
+                            quickSettings.openWifiSettings().onFailure { homeToast = it.message }
+                        }
+
+                        TvIconButton(
+                            icon = Icons.Rounded.Mic,
+                            contentDescription = "Voice Assistant",
+                            sizeDp = 38.dp,
+                            iconSizeDp = 19.dp,
+                            containerColor = Color.Transparent
+                        ) { showVoice = true }
+
+                        // Top-Right Compact Time Readout (8:45 PM) from Photo 4
+                        Column(
+                            horizontalAlignment = Alignment.End,
+                            modifier = Modifier
+                                .padding(start = 6.dp)
+                                .clickable { showProfiles = true }
+                        ) {
+                            Text(
+                                text = formattedClock,
+                                color = Color.White,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+
+                // =====================================================================
+                // HOME SCREEN CONTENT (Exact match to Photo 4:
+                // - Right-Side Frosted Glass Music Card + "Up Next" Card
+                // - Bottom 3D Frosted Glass Squircle App Dock + "All Apps" 9-Dots Tile
+                // - Bottom-Center [ ━━━ • • • ] Slider Dots
+                // - Bottom-Right "Press ▶ to play / pause" Capsule)
+                // =====================================================================
+                if (activeTab == TvTab.HOME) {
+                    // RIGHT-SIDE FROSTED GLASS MUSIC PLAYER CARD + "UP NEXT" CARD (Photo 4)
+                    if (activeProfile.showMusicWidget) {
+                        val usingExternal = mediaState.hasActiveSession
+                        val isPlayingNow = if (usingExternal) mediaState.isPlaying else localAudioState.isPlaying
+                        val widgetTitle = when {
+                            usingExternal && mediaState.title.isNotBlank() -> mediaState.title
+                            localAudioState.currentTrack != null -> localAudioState.currentTrack!!.title
+                            else -> "Satranga"
+                        }
+                        val widgetArtist = when {
+                            usingExternal && mediaState.artist.isNotBlank() -> mediaState.artist
+                            localAudioState.currentTrack != null -> localAudioState.currentTrack!!.artist
+                            else -> "Arijit Singh"
+                        }
+                        val posMs = if (usingExternal && mediaState.durationMs > 0L) mediaState.positionMs
+                        else if (localAudioState.durationMs > 0L) localAudioState.positionMs
+                        else 84_000L
+                        val durMs = if (usingExternal && mediaState.durationMs > 0L) mediaState.durationMs
+                        else if (localAudioState.durationMs > 0L) localAudioState.durationMs
+                        else 232_000L
+                        val progress = if (durMs > 0L) (posMs.toFloat() / durMs.toFloat()).coerceIn(0f, 1f) else 0.36f
+
+                        val nextTrackTitle = if (localAudioState.tracks.size > 1) {
+                            localAudioState.tracks[(localAudioState.currentIndex + 1) % localAudioState.tracks.size].title
+                        } else "Kesariya"
+                        val nextTrackArtist = if (localAudioState.tracks.size > 1) {
+                            localAudioState.tracks[(localAudioState.currentIndex + 1) % localAudioState.tracks.size].artist
+                        } else "Arijit Singh"
+
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 62.dp)
+                                .width(366.dp)
+                        ) {
+                            // 1. Main Frosted-Glass Music Player Card (Photo 4)
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(24.dp))
+                                    .background(
+                                        Brush.linearGradient(
+                                            colors = listOf(
+                                                Color(0xCC161F33),
+                                                Color(0xD90E1422),
+                                                Color(0xE60B0F1A)
+                                            )
+                                        )
+                                    )
+                                    .border(
+                                        1.dp,
+                                        Brush.linearGradient(
+                                            listOf(
+                                                Color.White.copy(alpha = 0.32f),
+                                                Color.White.copy(alpha = 0.10f)
+                                            )
+                                        ),
+                                        RoundedCornerShape(24.dp)
+                                    )
+                                    .padding(18.dp)
                             ) {
-                                activeTab = tab
+                                // Top Row: Album Cover + Title/Artist + Heart & Notification Bell Icons
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(72.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(Color(0xFF0E1525))
+                                            .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(14.dp))
+                                            .clickable { showMusicPlayer = true }
+                                    ) {
+                                        if (usingExternal && mediaState.artwork != null) {
+                                            Image(
+                                                bitmap = mediaState.artwork!!.asImageBitmap(),
+                                                contentDescription = widgetTitle,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        } else {
+                                            AsyncImage(
+                                                model = "file:///android_asset/wallpapers/album_cover_nocturne.jpg",
+                                                contentDescription = widgetTitle,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
+                                    }
+
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clickable { showMusicPlayer = true }
+                                    ) {
+                                        Text(
+                                            text = widgetTitle,
+                                            color = Color.White,
+                                            fontSize = 19.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = widgetArtist,
+                                            color = Color(0xFFB6C2D9),
+                                            fontSize = 13.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        if (!mediaState.permissionGranted) {
+                                            TvIconButton(
+                                                icon = Icons.Rounded.NotificationsActive,
+                                                contentDescription = "Grant Notification Access for Music",
+                                                sizeDp = 32.dp,
+                                                iconSizeDp = 16.dp,
+                                                containerColor = Color(0x44F59E0B),
+                                                iconTint = Color(0xFFFDE68A)
+                                            ) {
+                                                mediaBridge.openNotificationAccessSettings()
+                                                    .onSuccess { hint -> homeToast = hint }
+                                                    .onFailure { err -> homeToast = err.message }
+                                            }
+                                        }
+                                        TvIconButton(
+                                            icon = if (musicLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                            contentDescription = "Like Song",
+                                            sizeDp = 32.dp,
+                                            iconSizeDp = 17.dp,
+                                            containerColor = Color.Transparent,
+                                            iconTint = if (musicLiked) Color(0xFFF43F5E) else Color(0xFFCBD5E1)
+                                        ) { musicLiked = !musicLiked }
+                                    }
+                                }
+
+                                // Middle Seek Bar with Glowing White Circular Thumb Knob + Timestamps (01:24 / 03:52)
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Box(
+                                        contentAlignment = Alignment.CenterStart,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(12.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(3.dp)
+                                                .clip(RoundedCornerShape(99.dp))
+                                                .background(Color.White.copy(alpha = 0.22f))
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(progress)
+                                                .height(3.dp)
+                                                .clip(RoundedCornerShape(99.dp))
+                                                .background(Color.White)
+                                        )
+                                        Box(
+                                            modifier = Modifier.fillMaxWidth(progress.coerceAtLeast(0.03f))
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.CenterEnd)
+                                                    .size(10.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color.White)
+                                            )
+                                        }
+                                    }
+                                    Row(
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = formatHomeMs(posMs),
+                                            color = Color(0xFFB6C2D9),
+                                            fontSize = 11.sp
+                                        )
+                                        Text(
+                                            text = formatHomeMs(durMs),
+                                            color = Color(0xFFB6C2D9),
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                }
+
+                                // Bottom 5-Icon Transport Row (Shuffle | Prev | White Circle Play/Pause | Next | Repeat) — Exact match to Photo 4
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceEvenly,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    TvIconButton(
+                                        icon = Icons.Rounded.Shuffle,
+                                        contentDescription = "Shuffle",
+                                        sizeDp = 34.dp,
+                                        iconSizeDp = 18.dp,
+                                        containerColor = Color.Transparent,
+                                        selected = musicShuffle
+                                    ) { musicShuffle = !musicShuffle }
+
+                                    TvIconButton(
+                                        icon = Icons.Rounded.SkipPrevious,
+                                        contentDescription = "Previous",
+                                        sizeDp = 38.dp,
+                                        iconSizeDp = 22.dp,
+                                        containerColor = Color.Transparent
+                                    ) {
+                                        if (usingExternal || localAudioState.tracks.isEmpty()) mediaBridge.skipPrevious()
+                                        else localAudioPlayer.skipPrevious()
+                                    }
+
+                                    // Solid White Glowing Circular Play/Pause Button (Photo 4)
+                                    TvIconButton(
+                                        icon = if (isPlayingNow) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                        contentDescription = if (isPlayingNow) "Pause" else "Play",
+                                        sizeDp = 48.dp,
+                                        iconSizeDp = 26.dp,
+                                        containerColor = Color.White,
+                                        focusedContainerColor = Color(0xFF7DD3FC),
+                                        iconTint = Color(0xFF090D16),
+                                        focusedIconTint = Color(0xFF090D16)
+                                    ) {
+                                        if (usingExternal || localAudioState.tracks.isEmpty()) mediaBridge.togglePlayPause()
+                                        else localAudioPlayer.togglePlayPause()
+                                    }
+
+                                    TvIconButton(
+                                        icon = Icons.Rounded.SkipNext,
+                                        contentDescription = "Next",
+                                        sizeDp = 38.dp,
+                                        iconSizeDp = 22.dp,
+                                        containerColor = Color.Transparent
+                                    ) {
+                                        if (usingExternal || localAudioState.tracks.isEmpty()) mediaBridge.skipNext()
+                                        else localAudioPlayer.skipNext()
+                                    }
+
+                                    TvIconButton(
+                                        icon = Icons.Rounded.Repeat,
+                                        contentDescription = "Repeat",
+                                        sizeDp = 34.dp,
+                                        iconSizeDp = 18.dp,
+                                        containerColor = Color.Transparent,
+                                        selected = musicRepeat
+                                    ) { musicRepeat = !musicRepeat }
+                                }
+                            }
+
+                            // 2. "Up Next" Frosted-Glass Mini Card directly below Music Card (Exact match to Photo 4)
+                            var upNextFocused by remember { mutableStateOf(false) }
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(
+                                        if (upNextFocused) Color(0xD91E293B) else Color(0xBF101624)
+                                    )
+                                    .border(
+                                        width = if (upNextFocused) 2.dp else 1.dp,
+                                        color = if (upNextFocused) Color.White else Color.White.copy(alpha = 0.18f),
+                                        shape = RoundedCornerShape(20.dp)
+                                    )
+                                    .onFocusChanged { upNextFocused = it.isFocused }
+                                    .focusable()
+                                    .clickable { showMusicPlayer = true }
+                                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "Up Next",
+                                        color = Color.White,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "See All →",
+                                        color = Color(0xFFCBD5E1),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    AsyncImage(
+                                        model = "file:///android_asset/wallpapers/wallpaper_ramayana_epic.jpg",
+                                        contentDescription = nextTrackTitle,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(width = 52.dp, height = 36.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = nextTrackTitle,
+                                            color = Color.White,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = nextTrackArtist,
+                                            color = Color(0xFFB6C2D9),
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Rounded.PlayArrow,
+                                        contentDescription = "Play Up Next",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
                             }
                         }
                     }
 
-                    // Smart Dynamic Island Status Pill (Shows active song or Wi-Fi + active profile)
-                    SmartDynamicIslandStatusPill(
-                        mediaPlaying = mediaState.isPlaying || localAudioState.isPlaying,
-                        mediaTitle = if (mediaState.hasActiveSession) mediaState.title else localAudioState.currentTrack?.title.orEmpty(),
-                        mediaArtist = if (mediaState.hasActiveSession) mediaState.artist else localAudioState.currentTrack?.artist.orEmpty(),
-                        activeProfileName = activeProfile.name,
-                        accentColor = accentColor
-                    ) {
-                        if (mediaState.hasActiveSession || localAudioState.currentTrack != null) {
-                            showMusicPlayer = true
-                        } else {
-                            quickSettings.openWifiSettings().onFailure { homeToast = it.message }
-                        }
-                    }
-
-                    // Top-Right Mini Controls (Search, Voice, Wi-Fi circular pill, Idle Art, Family Profile Avatar)
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        TvGlassButton("Search", accentColor = accentColor) { showSearch = true }
-                        TvGlassButton("Voice", accentColor = accentColor) { showVoice = true }
-                        TvGlassButton("Wi-Fi", accentColor = accentColor) {
-                            quickSettings.openWifiSettings().onFailure { homeToast = it.message }
-                        }
-                        TvGlassButton("Idle Art", accentColor = accentColor) { onEnterScreensaver() }
-                        TvGlassButton(
-                            label = "● ${activeProfile.name}",
-                            selected = true,
-                            accentColor = accentColor
-                        ) {
-                            showProfiles = true
-                        }
-                    }
-                }
-
-                // IPHONE-STYLE DEPTH-EFFECT 12-HOUR AM/PM CLOCK (Home Only, Subject-Aware Positioning)
-                if (activeTab == TvTab.HOME && activeProfile.clock.visible) {
-                    val resolvedAnchor = if (activeProfile.clock.anchor == "AUTO") {
-                        activeWallpaper?.clockAnchor ?: "DEPTH_CENTER"
-                    } else {
-                        activeProfile.clock.anchor
-                    }
-                    val clockAlign = when (resolvedAnchor) {
-                        "TOP_LEFT" -> Alignment.TopStart
-                        "TOP_CENTER", "DEPTH_CENTER" -> Alignment.TopCenter
-                        "MIDDLE_RIGHT" -> Alignment.CenterEnd
-                        else -> Alignment.TopEnd
-                    }
-                    val topOffset = when (resolvedAnchor) {
-                        "DEPTH_CENTER" -> 86.dp // Sits directly in the sky zone behind the hero/subject
-                        "MIDDLE_RIGHT" -> 0.dp
-                        else -> 72.dp
-                    }
-                    DynamicIslandClockPill(
-                        formattedTime = formattedClock,
-                        config = activeProfile.clock,
-                        accentColor = accentColor,
-                        parallaxX = parallaxX,
-                        modifier = Modifier
-                            .align(clockAlign)
-                            .padding(top = topOffset)
-                    ) {
-                        settingsInitialTab = SettingsTab.HOME_CLOCK
-                        activeTab = TvTab.SETTINGS
-                    }
-                }
-
-                // HOME SCREEN CONTENT (Matches user's exact sketch: Red Favorites Dock with Apple tvOS Icons + Light-Blue All Apps Pill + Yellow Music Widget with Notification Access & Prev/Play/Next)
-                if (activeTab == TvTab.HOME) {
+                    // BOTTOM SECTION: 3D FROSTED GLASS APP DOCK + ALL APPS 9-DOTS TILE + [ ━━━ • • • ] SLIDER DOTS + "Press ▶ to play / pause"
                     Column(
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
                     ) {
                         homeToast?.let { toast ->
                             Box(
@@ -493,253 +911,104 @@ fun LauncherRootScreen(
                                     .border(1.dp, accentColor.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
                                     .padding(horizontal = 14.dp, vertical = 8.dp)
                             ) {
-                                Text(toast, color = Color(0xFF93C5FD), fontSize = 13.sp)
+                                Text(toast, color = Color(0xFF93C5FD), fontSize = 12.sp)
                             }
                         }
 
-                        Row(
+                        val favMap = installedApps.associateBy { it.packageName }
+                        val favorites = activeProfile.favoritePackages
+                            .mapNotNull { favMap[it] }
+                            .filter { it.packageName !in activeProfile.hiddenPackages }
+                            .ifEmpty { installedApps.filter { it.packageName !in activeProfile.hiddenPackages }.take(7) }
+
+                        // Single Horizontal Row of 3D Frosted-Glass Squircle App Tiles + "All Apps" 9-Dots Tile (Photo 4)
+                        LazyRow(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text("Favorites", color = Color(0xCCFFFFFF), fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                            TvGlassButton(
-                                label = if (reorderHomeMode) "Done Customizing" else "Customize / Reorder",
-                                selected = reorderHomeMode,
-                                accentColor = accentColor
-                            ) { reorderHomeMode = !reorderHomeMode }
-                            TvGlassButton(
-                                label = when (activeProfile.iconShapeStyle) {
-                                    "TVOS_WIDE" -> "tvOS Wide"
-                                    "TVOS_SQUIRCLE" -> "tvOS Squircle"
-                                    else -> "Glass Card"
-                                },
-                                accentColor = accentColor
-                            ) { cycleTvOsIconShape() }
-                            TvGlassButton("Next Wallpaper", accentColor = accentColor) {
-                                rotateWallpaper(1)
-                            }
-                        }
-
-                        Row(
-                            verticalAlignment = Alignment.Bottom,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            val favMap = installedApps.associateBy { it.packageName }
-                            val favorites = activeProfile.favoritePackages
-                                .mapNotNull { favMap[it] }
-                                .filter { it.packageName !in activeProfile.hiddenPackages }
-                                .ifEmpty { installedApps.filter { it.packageName !in activeProfile.hiddenPackages }.take(6) }
-
-                            // Left/Center Red-Zone Apple tvOS Favorites Dock + Light-Blue Swipe-Right All Apps Pill
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(26.dp))
-                                        .background(Color(0xFF070B14).copy(alpha = activeProfile.glassAlpha.coerceIn(0.32f, 0.85f)))
-                                        .border(1.dp, accentColor.copy(alpha = (activeProfile.borderAlpha + 0.1f).coerceIn(0.12f, 0.45f)), RoundedCornerShape(26.dp))
-                                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                            itemsIndexed(favorites, key = { _, a -> a.packageName }) { idx, app ->
+                                AppTileCard(
+                                    app = app,
+                                    appRepo = appRepo,
+                                    iconSizeDp = activeProfile.iconSizeDp,
+                                    showLabel = activeProfile.showAppLabels,
+                                    selectedOnlyLabels = false,
+                                    iconShapeStyle = activeProfile.iconShapeStyle,
+                                    tvOsGlossSheen = activeProfile.tvOsGlossSheen,
+                                    customPreset = activeProfile.customIconPresets[app.packageName],
+                                    accentColor = accentColor,
+                                    onFocused = { focusedFavIndex = idx },
+                                    onLongClick = { homeCustomizeApp = app }
                                 ) {
-                                    LazyRow(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                    ) {
-                                        itemsIndexed(favorites, key = { _, a -> a.packageName }) { idx, app ->
-                                            Column(
-                                                horizontalAlignment = Alignment.CenterHorizontally,
-                                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
-                                                AppTileCard(
-                                                    app = app,
-                                                    appRepo = appRepo,
-                                                    iconSizeDp = activeProfile.iconSizeDp,
-                                                    showLabel = activeProfile.showAppLabels,
-                                                    selectedOnlyLabels = activeProfile.appLabelMode == "SELECTED_ONLY",
-                                                    iconShapeStyle = activeProfile.iconShapeStyle,
-                                                    tvOsGlossSheen = activeProfile.tvOsGlossSheen,
-                                                    customPreset = activeProfile.customIconPresets[app.packageName],
-                                                    accentColor = accentColor,
-                                                    onFocused = { focusedFavIndex = idx },
-                                                    onLongClick = { homeCustomizeApp = app }
-                                                ) {
-                                                    if (reorderHomeMode) homeCustomizeApp = app
-                                                    else launchInstalledApp(app)
-                                                }
-                                                if (reorderHomeMode) {
-                                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                        TvGlassButton("←", accentColor = accentColor) {
-                                                            scope.launch {
-                                                                profileStore.updateActiveProfile {
-                                                                    val base = favoritePackages.ifEmpty { favorites.map { it.packageName } }.toMutableList()
-                                                                    val i = base.indexOf(app.packageName)
-                                                                    if (i > 0) {
-                                                                        val tmp = base[i - 1]; base[i - 1] = base[i]; base[i] = tmp
-                                                                    }
-                                                                    copy(favoritePackages = base)
-                                                                }
-                                                            }
-                                                        }
-                                                        TvGlassButton("Icon", selected = true, accentColor = accentColor) {
-                                                            homeCustomizeApp = app
-                                                        }
-                                                        TvGlassButton("→", accentColor = accentColor) {
-                                                            scope.launch {
-                                                                profileStore.updateActiveProfile {
-                                                                    val base = favoritePackages.ifEmpty { favorites.map { it.packageName } }.toMutableList()
-                                                                    val i = base.indexOf(app.packageName)
-                                                                    if (i >= 0 && i < base.lastIndex) {
-                                                                        val tmp = base[i + 1]; base[i + 1] = base[i]; base[i] = tmp
-                                                                    }
-                                                                    copy(favoritePackages = base)
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-
-                                        // Light-Blue Swipe-Right All Apps Pill at the right end of Favorites Dock
-                                        item {
-                                            TvGlassButton(
-                                                label = "All Apps (${installedApps.count { it.packageName !in activeProfile.hiddenPackages }}) →",
-                                                selected = true,
-                                                accentColor = Color(0xFF38BDF8)
-                                            ) {
-                                                activeTab = TvTab.APPS
-                                            }
-                                        }
-                                    }
+                                    launchInstalledApp(app)
                                 }
                             }
 
-                            // Right Yellow-Zone Compact Glass Music Widget with Notification Access + Direct Prev | Play/Pause | Next
-                            if (activeProfile.showMusicWidget) {
-                                Spacer(modifier = Modifier.width(16.dp))
-                                val usingExternal = mediaState.hasActiveSession
-                                val isPlayingNow = if (usingExternal) mediaState.isPlaying else localAudioState.isPlaying
-                                val widgetTitle = when {
-                                    usingExternal && mediaState.title.isNotBlank() -> mediaState.title
-                                    localAudioState.currentTrack != null -> localAudioState.currentTrack!!.title
-                                    else -> "Cinematic Music"
-                                }
-                                val widgetSub = when {
-                                    usingExternal -> "${mediaState.artist.ifBlank { mediaState.sourcePackage ?: "TV Media" }} · ${if (mediaState.isPlaying) "Playing" else "Paused"}"
-                                    localAudioState.currentTrack != null -> "${localAudioState.currentTrack!!.artist} · ${if (localAudioState.isPlaying) "Playing" else "Paused"}"
-                                    !mediaState.permissionGranted -> "Grant Notification Access for live TV music"
-                                    else -> "Tap to open full-screen player"
-                                }
-
-                                Column(
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier
-                                        .width(340.dp)
-                                        .clip(RoundedCornerShape(26.dp))
-                                        .background(Color(0xFF080D1A).copy(alpha = (activeProfile.glassAlpha + 0.16f).coerceIn(0.48f, 0.9f)))
-                                        .border(1.dp, accentColor.copy(alpha = 0.45f), RoundedCornerShape(26.dp))
-                                        .padding(14.dp)
+                            // Dedicated 8th Tile: 9-Dots "All Apps" Squircle Card at the right end of the dock (Photo 4)
+                            item {
+                                AllAppsDockTile(
+                                    iconSizeDp = activeProfile.iconSizeDp,
+                                    onFocused = { focusedFavIndex = favorites.size }
                                 ) {
-                                    var cardFocused by remember { mutableStateOf(false) }
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(if (cardFocused) accentColor.copy(alpha = 0.24f) else Color.Transparent)
-                                            .onFocusChanged { cardFocused = it.isFocused }
-                                            .focusable()
-                                            .clickable { showMusicPlayer = true }
-                                            .padding(4.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(50.dp)
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(Color(0xFF0E1525))
-                                        ) {
-                                            if (usingExternal && mediaState.artwork != null) {
-                                                Image(
-                                                    bitmap = mediaState.artwork!!.asImageBitmap(),
-                                                    contentDescription = widgetTitle,
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier.fillMaxSize()
-                                                )
-                                            } else {
-                                                AsyncImage(
-                                                    model = "file:///android_asset/wallpapers/album_cover_nocturne.jpg",
-                                                    contentDescription = widgetTitle,
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier.fillMaxSize()
-                                                )
-                                            }
-                                        }
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = widgetTitle,
-                                                color = Color.White,
-                                                fontSize = 14.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Spacer(modifier = Modifier.height(2.dp))
-                                            Text(
-                                                text = widgetSub,
-                                                color = if (!mediaState.permissionGranted) Color(0xFFFDE68A) else Color(0xB3CBD5E1),
-                                                fontSize = 11.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-
-                                    // Direct 1-Click Notification Access button on the Home Music Widget when permission is not granted yet
-                                    if (!mediaState.permissionGranted) {
-                                        TvGlassButton(
-                                            label = "🔔 Grant Notification Access (Music)",
-                                            selected = true,
-                                            accentColor = Color(0xFFF59E0B),
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            mediaBridge.openNotificationAccessSettings()
-                                                .onSuccess { hint -> homeToast = hint }
-                                                .onFailure { err -> homeToast = err.message }
-                                        }
-                                    }
-
-                                    // Direct Home Screen Transport Bar: Previous | Play/Pause | Next | Full Screen
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        TvGlassButton("⏮", accentColor = accentColor) {
-                                            if (usingExternal || localAudioState.tracks.isEmpty()) mediaBridge.skipPrevious()
-                                            else localAudioPlayer.skipPrevious()
-                                        }
-                                        TvGlassButton(
-                                            label = if (isPlayingNow) "⏸ Pause" else "▶ Play",
-                                            selected = true,
-                                            accentColor = accentColor,
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            if (usingExternal || localAudioState.tracks.isEmpty()) mediaBridge.togglePlayPause()
-                                            else localAudioPlayer.togglePlayPause()
-                                        }
-                                        TvGlassButton("⏭", accentColor = accentColor) {
-                                            if (usingExternal || localAudioState.tracks.isEmpty()) mediaBridge.skipNext()
-                                            else localAudioPlayer.skipNext()
-                                        }
-                                        TvGlassButton("⛶", accentColor = accentColor) {
-                                            showMusicPlayer = true
-                                        }
-                                    }
+                                    activeTab = TvTab.APPS
                                 }
+                            }
+                        }
+
+                        // Below the Dock: Center-Bottom [ ━━━ • • • ] Slider Dots + Bottom-Right "Press ▶ to play / pause" Capsule (Photo 4)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 2.dp)
+                        ) {
+                            BottomPageSliderDots(
+                                activeIndex = 0,
+                                pageCount = 4,
+                                onSelectPage = { pageIdx ->
+                                    activeTab = when (pageIdx) {
+                                        1 -> TvTab.APPS
+                                        2 -> TvTab.WATCHLIST
+                                        3 -> TvTab.SETTINGS
+                                        else -> TvTab.HOME
+                                    }
+                                },
+                                modifier = Modifier.align(Alignment.Center)
+                            )
+
+                            // Bottom-Right "Press ▶ to play / pause" Pill (Photo 4)
+                            var playHintFocused by remember { mutableStateOf(false) }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier
+                                    .align(Alignment.CenterEnd)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(if (playHintFocused) Color(0x44FFFFFF) else Color(0x880B0F19))
+                                    .border(
+                                        1.dp,
+                                        if (playHintFocused) Color.White else Color.White.copy(alpha = 0.16f),
+                                        RoundedCornerShape(999.dp)
+                                    )
+                                    .onFocusChanged { playHintFocused = it.isFocused }
+                                    .focusable()
+                                    .clickable {
+                                        if (mediaState.hasActiveSession || localAudioState.tracks.isEmpty()) {
+                                            mediaBridge.togglePlayPause()
+                                        } else {
+                                            localAudioPlayer.togglePlayPause()
+                                        }
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                            ) {
+                                Text("Press", color = Color(0xFFCBD5E1), fontSize = 11.sp)
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text("to play / pause", color = Color(0xFFCBD5E1), fontSize = 11.sp)
                             }
                         }
                     }
@@ -747,206 +1016,257 @@ fun LauncherRootScreen(
 
                 // WATCHLIST SCREEN
                 if (activeTab == TvTab.WATCHLIST) {
-                    WatchlistScreen(
-                        profile = activeProfile,
-                        installedApps = installedApps,
-                        accentColor = accentColor,
-                        onAddWatchlistItem = { title, app, avail ->
-                            scope.launch {
-                                profileStore.updateActiveProfile {
-                                    val rec = WatchlistRecord(
-                                        id = "wl_${System.currentTimeMillis()}",
-                                        title = title,
-                                        packageName = app.packageName,
-                                        appName = app.displayLabel,
-                                        availability = avail
-                                    )
-                                    copy(watchlist = listOf(rec) + watchlist)
-                                }
-                            }
-                        },
-                        onToggleWatchedItem = { id ->
-                            scope.launch {
-                                profileStore.updateActiveProfile {
-                                    copy(
-                                        watchlist = watchlist.map {
-                                            if (it.id == id) it.copy(watched = !it.watched) else it
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            WatchlistScreen(
+                                profile = activeProfile,
+                                installedApps = installedApps,
+                                accentColor = accentColor,
+                                onAddWatchlistItem = { title, app, avail ->
+                                    scope.launch {
+                                        profileStore.updateActiveProfile {
+                                            val rec = WatchlistRecord(
+                                                id = "wl_${System.currentTimeMillis()}",
+                                                title = title,
+                                                packageName = app.packageName,
+                                                appName = app.displayLabel,
+                                                availability = avail
+                                            )
+                                            copy(watchlist = listOf(rec) + watchlist)
                                         }
-                                    )
+                                    }
+                                },
+                                onToggleWatchedItem = { id ->
+                                    scope.launch {
+                                        profileStore.updateActiveProfile {
+                                            copy(
+                                                watchlist = watchlist.map {
+                                                    if (it.id == id) it.copy(watched = !it.watched) else it
+                                                }
+                                            )
+                                        }
+                                    }
+                                },
+                                onRemoveWatchlistItem = { id ->
+                                    scope.launch {
+                                        profileStore.updateActiveProfile {
+                                            copy(watchlist = watchlist.filterNot { it.id == id })
+                                        }
+                                    }
+                                },
+                                onOpenApp = { pkg ->
+                                    appRepo.launchApp(pkg).onFailure { homeToast = it.message }
                                 }
-                            }
-                        },
-                        onRemoveWatchlistItem = { id ->
-                            scope.launch {
-                                profileStore.updateActiveProfile {
-                                    copy(watchlist = watchlist.filterNot { it.id == id })
-                                }
-                            }
-                        },
-                        onOpenApp = { pkg ->
-                            appRepo.launchApp(pkg).onFailure { homeToast = it.message }
+                            )
                         }
-                    )
+                        BottomPageSliderDots(
+                            activeIndex = 2,
+                            pageCount = 4,
+                            onSelectPage = { idx ->
+                                activeTab = when (idx) {
+                                    1 -> TvTab.APPS
+                                    2 -> TvTab.WATCHLIST
+                                    3 -> TvTab.SETTINGS
+                                    else -> TvTab.HOME
+                                }
+                            },
+                            modifier = Modifier.align(Alignment.CenterHorizontally)
+                        )
+                    }
                 }
 
-                // APPS DRAWER SCREEN
+                // APPS DRAWER SCREEN (Slide right from Home dock / Slider Page 2)
                 if (activeTab == TvTab.APPS) {
-                    AppsDrawerScreen(
-                        profile = activeProfile,
-                        installedApps = installedApps,
-                        appRepo = appRepo,
-                        accentColor = accentColor,
-                        onLaunchApp = { launchInstalledApp(it) },
-                        onToggleFavorite = { pkg ->
-                            scope.launch {
-                                profileStore.updateActiveProfile {
-                                    val next = if (pkg in favoritePackages) favoritePackages - pkg else favoritePackages + pkg
-                                    copy(favoritePackages = next)
-                                }
-                            }
-                        },
-                        onMoveFavorite = { pkg, dir ->
-                            scope.launch {
-                                profileStore.updateActiveProfile {
-                                    val list = favoritePackages.toMutableList()
-                                    val i = list.indexOf(pkg)
-                                    val target = i + dir
-                                    if (i >= 0 && target in list.indices) {
-                                        val tmp = list[target]; list[target] = list[i]; list[i] = tmp
-                                    }
-                                    copy(favoritePackages = list)
-                                }
-                            }
-                        },
-                        onToggleHidden = { pkg ->
-                            scope.launch {
-                                profileStore.updateActiveProfile {
-                                    val next = if (pkg in hiddenPackages) hiddenPackages - pkg else hiddenPackages + pkg
-                                    copy(hiddenPackages = next)
-                                }
-                            }
-                        },
-                        onRenameApp = { pkg, newLabel ->
-                            scope.launch {
-                                profileStore.updateActiveProfile {
-                                    val next = customLabels.toMutableMap()
-                                    if (newLabel.isBlank()) next.remove(pkg) else next[pkg] = newLabel
-                                    copy(customLabels = next)
-                                }
-                            }
-                        },
-                        onPickCustomIcon = { pkg ->
-                            localPickerMode = "ICON:$pkg"
-                            if (mediaScanner.hasImagePermission()) {
-                                scannedImages = mediaScanner.scanLocalImages()
-                            }
-                        },
-                        onOpenSystemIconPicker = { pkg ->
-                            onOpenSafIconPicker(pkg)
-                        },
-                        onSetIconPreset = { pkg, preset ->
-                            scope.launch {
-                                profileStore.updateActiveProfile {
-                                    val next = customIconPresets.toMutableMap()
-                                    if (preset == null) next.remove(pkg) else next[pkg] = preset
-                                    copy(customIconPresets = next)
-                                }
-                            }
-                        },
-                        onRestoreIcon = { pkg ->
-                            appRepo.restoreOriginalIcon(pkg)
-                            onIconsMutated()
-                        },
-                        onCycleIconShapeStyle = { cycleTvOsIconShape() },
-                        onCreateFolder = { name ->
-                            scope.launch {
-                                profileStore.updateActiveProfile {
-                                    copy(folders = folders + FolderRecord("fld_${System.currentTimeMillis()}", name))
-                                }
-                            }
-                        },
-                        onRenameFolder = { id, name ->
-                            scope.launch {
-                                profileStore.updateActiveProfile {
-                                    copy(folders = folders.map { if (it.id == id) it.copy(name = name) else it })
-                                }
-                            }
-                        },
-                        onDeleteFolder = { id ->
-                            scope.launch {
-                                profileStore.updateActiveProfile {
-                                    copy(folders = folders.filterNot { it.id == id })
-                                }
-                            }
-                        },
-                        onToggleAppInFolder = { folderId, pkg ->
-                            scope.launch {
-                                profileStore.updateActiveProfile {
-                                    copy(
-                                        folders = folders.map { f ->
-                                            if (f.id != folderId) f
-                                            else f.copy(packages = if (pkg in f.packages) f.packages - pkg else f.packages + pkg)
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            AppsDrawerScreen(
+                                profile = activeProfile,
+                                installedApps = installedApps,
+                                appRepo = appRepo,
+                                accentColor = accentColor,
+                                onLaunchApp = { launchInstalledApp(it) },
+                                onToggleFavorite = { pkg ->
+                                    scope.launch {
+                                        profileStore.updateActiveProfile {
+                                            val next = if (pkg in favoritePackages) favoritePackages - pkg else favoritePackages + pkg
+                                            copy(favoritePackages = next)
                                         }
-                                    )
+                                    }
+                                },
+                                onMoveFavorite = { pkg, dir ->
+                                    scope.launch {
+                                        profileStore.updateActiveProfile {
+                                            val list = favoritePackages.toMutableList()
+                                            val i = list.indexOf(pkg)
+                                            val target = i + dir
+                                            if (i >= 0 && target in list.indices) {
+                                                val tmp = list[target]; list[target] = list[i]; list[i] = tmp
+                                            }
+                                            copy(favoritePackages = list)
+                                        }
+                                    }
+                                },
+                                onToggleHidden = { pkg ->
+                                    scope.launch {
+                                        profileStore.updateActiveProfile {
+                                            val next = if (pkg in hiddenPackages) hiddenPackages - pkg else hiddenPackages + pkg
+                                            copy(hiddenPackages = next)
+                                        }
+                                    }
+                                },
+                                onRenameApp = { pkg, newLabel ->
+                                    scope.launch {
+                                        profileStore.updateActiveProfile {
+                                            val next = customLabels.toMutableMap()
+                                            if (newLabel.isBlank()) next.remove(pkg) else next[pkg] = newLabel
+                                            copy(customLabels = next)
+                                        }
+                                    }
+                                },
+                                onPickCustomIcon = { pkg ->
+                                    localPickerMode = "ICON:$pkg"
+                                    if (mediaScanner.hasImagePermission()) {
+                                        scannedImages = mediaScanner.scanLocalImages()
+                                    }
+                                },
+                                onOpenSystemIconPicker = { pkg ->
+                                    onOpenSafIconPicker(pkg)
+                                },
+                                onSetIconPreset = { pkg, preset ->
+                                    scope.launch {
+                                        profileStore.updateActiveProfile {
+                                            val next = customIconPresets.toMutableMap()
+                                            if (preset == null) next.remove(pkg) else next[pkg] = preset
+                                            copy(customIconPresets = next)
+                                        }
+                                    }
+                                },
+                                onRestoreIcon = { pkg ->
+                                    appRepo.restoreOriginalIcon(pkg)
+                                    onIconsMutated()
+                                },
+                                onCycleIconShapeStyle = { cycleTvOsIconShape() },
+                                onCreateFolder = { name ->
+                                    scope.launch {
+                                        profileStore.updateActiveProfile {
+                                            copy(folders = folders + FolderRecord("fld_${System.currentTimeMillis()}", name))
+                                        }
+                                    }
+                                },
+                                onRenameFolder = { id, name ->
+                                    scope.launch {
+                                        profileStore.updateActiveProfile {
+                                            copy(folders = folders.map { if (it.id == id) it.copy(name = name) else it })
+                                        }
+                                    }
+                                },
+                                onDeleteFolder = { id ->
+                                    scope.launch {
+                                        profileStore.updateActiveProfile {
+                                            copy(folders = folders.filterNot { it.id == id })
+                                        }
+                                    }
+                                },
+                                onToggleAppInFolder = { folderId, pkg ->
+                                    scope.launch {
+                                        profileStore.updateActiveProfile {
+                                            copy(
+                                                folders = folders.map { f ->
+                                                    if (f.id != folderId) f
+                                                    else f.copy(packages = if (pkg in f.packages) f.packages - pkg else f.packages + pkg)
+                                                }
+                                            )
+                                        }
+                                    }
+                                },
+                                onChangeSort = { sort ->
+                                    scope.launch { profileStore.updateActiveProfile { copy(drawerSort = sort) } }
+                                },
+                                onOpenSearch = { showSearch = true }
+                            )
+                        }
+                        BottomPageSliderDots(
+                            activeIndex = 1,
+                            pageCount = 4,
+                            onSelectPage = { idx ->
+                                activeTab = when (idx) {
+                                    1 -> TvTab.APPS
+                                    2 -> TvTab.WATCHLIST
+                                    3 -> TvTab.SETTINGS
+                                    else -> TvTab.HOME
                                 }
-                            }
-                        },
-                        onChangeSort = { sort ->
-                            scope.launch { profileStore.updateActiveProfile { copy(drawerSort = sort) } }
-                        },
-                        onOpenSearch = { showSearch = true }
-                    )
+                            },
+                            modifier = Modifier.align(Alignment.CenterHorizontally)
+                        )
+                    }
                 }
 
                 // 9-SECTION SETTINGS SCREEN
                 if (activeTab == TvTab.SETTINGS) {
-                    SettingsScreen(
-                        initialTab = settingsInitialTab,
-                        state = persistedState,
-                        profile = activeProfile,
-                        installedApps = installedApps,
-                        accentColor = accentColor,
-                        mediaBridge = mediaBridge,
-                        quickSettings = quickSettings,
-                        onUpdateProfile = { transform ->
-                            scope.launch { profileStore.updateActiveProfile(transform) }
-                        },
-                        onApplyWallpaper = { id ->
-                            scope.launch {
-                                profileStore.updateActiveProfile {
-                                    copy(activeWallpaperId = id, lastRotatedAtEpochMs = System.currentTimeMillis())
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            SettingsScreen(
+                                initialTab = settingsInitialTab,
+                                state = persistedState,
+                                profile = activeProfile,
+                                installedApps = installedApps,
+                                accentColor = accentColor,
+                                mediaBridge = mediaBridge,
+                                quickSettings = quickSettings,
+                                onUpdateProfile = { transform ->
+                                    scope.launch { profileStore.updateActiveProfile(transform) }
+                                },
+                                onApplyWallpaper = { id ->
+                                    scope.launch {
+                                        profileStore.updateActiveProfile {
+                                            copy(activeWallpaperId = id, lastRotatedAtEpochMs = System.currentTimeMillis())
+                                        }
+                                    }
+                                },
+                                onNextWallpaper = { rotateWallpaper(1) },
+                                onPrevWallpaper = { rotateWallpaper(-1) },
+                                onToggleWallpaperFav = { id ->
+                                    scope.launch {
+                                        profileStore.updateState {
+                                            copy(wallpapers = wallpapers.map { if (it.id == id) it.copy(favorite = !it.favorite) else it })
+                                        }
+                                    }
+                                },
+                                onOpenLocalWallpaperPicker = { col ->
+                                    localPickerCollection = col
+                                    localPickerMode = "WALLPAPER"
+                                    if (mediaScanner.hasImagePermission()) {
+                                        scannedImages = mediaScanner.scanLocalImages()
+                                    }
+                                },
+                                onScheduleRotation = { hrs -> wallpaperRepo.scheduleAutomaticRotation(hrs) },
+                                onEnterScreensaver = onEnterScreensaver,
+                                onOpenProfiles = { showProfiles = true },
+                                onOpenMusicPlayer = { showMusicPlayer = true },
+                                onRequestMicPermission = onRequestMicPermission,
+                                onClearVoiceHistory = onClearVoiceHistory,
+                                onResetSettings = { scope.launch { profileStore.resetDefaults() } }
+                            )
+                        }
+                        BottomPageSliderDots(
+                            activeIndex = 3,
+                            pageCount = 4,
+                            onSelectPage = { idx ->
+                                activeTab = when (idx) {
+                                    1 -> TvTab.APPS
+                                    2 -> TvTab.WATCHLIST
+                                    3 -> TvTab.SETTINGS
+                                    else -> TvTab.HOME
                                 }
-                            }
-                        },
-                        onNextWallpaper = { rotateWallpaper(1) },
-                        onPrevWallpaper = { rotateWallpaper(-1) },
-                        onToggleWallpaperFav = { id ->
-                            scope.launch {
-                                profileStore.updateState {
-                                    copy(wallpapers = wallpapers.map { if (it.id == id) it.copy(favorite = !it.favorite) else it })
-                                }
-                            }
-                        },
-                        onOpenLocalWallpaperPicker = { col ->
-                            localPickerCollection = col
-                            localPickerMode = "WALLPAPER"
-                            if (mediaScanner.hasImagePermission()) {
-                                scannedImages = mediaScanner.scanLocalImages()
-                            }
-                        },
-                        onScheduleRotation = { hrs -> wallpaperRepo.scheduleAutomaticRotation(hrs) },
-                        onEnterScreensaver = onEnterScreensaver,
-                        onOpenProfiles = { showProfiles = true },
-                        onOpenMusicPlayer = { showMusicPlayer = true },
-                        onRequestMicPermission = onRequestMicPermission,
-                        onClearVoiceHistory = onClearVoiceHistory,
-                        onResetSettings = { scope.launch { profileStore.resetDefaults() } }
-                    )
+                            },
+                            modifier = Modifier.align(Alignment.CenterHorizontally)
+                        )
+                    }
                 }
             }
         }
 
-        // HOME DIRECT APPLE tvOS ICON STUDIO DIALOG
+        // HOME DIRECT 3D GLASS ICON STUDIO DIALOG (On Long-Press OK)
         homeCustomizeApp?.let { target ->
             val freshApp = installedApps.firstOrNull { it.packageName == target.packageName } ?: target
             TvAppCustomizationDialog(
@@ -1070,7 +1390,7 @@ fun LauncherRootScreen(
             )
         }
 
-        // FULL-SCREEN MUSIC PLAYER
+        // FULL-SCREEN GOLDEN/YELLOW MUSIC PLAYER (Photo 1)
         if (showMusicPlayer && !screensaverActive) {
             MusicPlayerScreen(
                 mediaState = mediaState,
@@ -1081,6 +1401,7 @@ fun LauncherRootScreen(
                 accentColor = accentColor,
                 onRequestAudioPermission = onRequestStoragePermission,
                 onScanLocalAudio = { localAudioPlayer.setTracks(mediaScanner.scanLocalAudio()) },
+                onOpenAllApps = { activeTab = TvTab.APPS },
                 onClose = { showMusicPlayer = false }
             )
         }
@@ -1157,7 +1478,7 @@ fun LauncherRootScreen(
                         val wpId = if (persistedState.wallpapers.isNotEmpty()) {
                             persistedState.wallpapers[persistedState.profiles.size % persistedState.wallpapers.size].id
                         } else {
-                            "builtin_cinema_noir"
+                            "builtin_shri_ram_sita"
                         }
                         val newProf = LauncherProfileConfig(
                             id = "prof_${System.currentTimeMillis()}",
@@ -1194,7 +1515,7 @@ fun LauncherRootScreen(
             )
         }
 
-        // IN-APP LOCAL TV STORAGE IMAGE PICKER (Wallpapers & Custom App Icons)
+        // IN-APP LOCAL TV STORAGE IMAGE PICKER
         if (localPickerMode != null && !screensaverActive) {
             val mode = localPickerMode!!
             val isWallpaper = mode == "WALLPAPER"
@@ -1243,3 +1564,10 @@ fun LauncherRootScreen(
 
 private fun format12HourTime(): String =
     SimpleDateFormat("h:mm a", Locale.US).format(Date())
+
+private fun formatHomeMs(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    val min = totalSec / 60L
+    val sec = totalSec % 60L
+    return "${min.toString().padStart(2, '0')}:${sec.toString().padStart(2, '0')}"
+}

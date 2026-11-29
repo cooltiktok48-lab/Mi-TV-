@@ -11,17 +11,26 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
-private val Context.launcherDataStore by preferencesDataStore(name = "mi_cinematic_profiles_v2")
+private val Context.launcherDataStore by preferencesDataStore(name = "mi_cinematic_profiles_v4")
 
 fun defaultBundledWallpapers(): List<LocalWallpaperEntry> = listOf(
+    LocalWallpaperEntry(
+        id = "builtin_shri_ram_sita",
+        uriString = "file:///android_asset/wallpapers/wallpaper_shri_ram_sita.jpg",
+        title = "॥ श्री राम ॥ · Ram & Sita Sunset",
+        collection = WallpaperCollection.CINEMA,
+        favorite = true,
+        accentHex = 0xFFD97706L, // Golden Sunset Amber
+        clockAnchor = "AUTO"
+    ),
     LocalWallpaperEntry(
         id = "builtin_ramayana_epic",
         uriString = "file:///android_asset/wallpapers/wallpaper_ramayana_epic.jpg",
         title = "Ramayana Sunrise Crest",
         collection = WallpaperCollection.CINEMA,
         favorite = true,
-        accentHex = 0xFFD97706L, // Warm Golden Amber
-        clockAnchor = "DEPTH_CENTER"
+        accentHex = 0xFFD97706L,
+        clockAnchor = "AUTO"
     ),
     LocalWallpaperEntry(
         id = "builtin_doomsday_epic",
@@ -29,8 +38,8 @@ fun defaultBundledWallpapers(): List<LocalWallpaperEntry> = listOf(
         title = "Doomsday Cosmic Horizon",
         collection = WallpaperCollection.CINEMA,
         favorite = true,
-        accentHex = 0xFF10B981L, // Cosmic Emerald
-        clockAnchor = "DEPTH_CENTER"
+        accentHex = 0xFF10B981L,
+        clockAnchor = "AUTO"
     ),
     LocalWallpaperEntry(
         id = "builtin_cinema_noir",
@@ -38,8 +47,8 @@ fun defaultBundledWallpapers(): List<LocalWallpaperEntry> = listOf(
         title = "Midnight Fjord Pavilion",
         collection = WallpaperCollection.CINEMA,
         favorite = true,
-        accentHex = 0xFF3B82F6L, // Sapphire Blue
-        clockAnchor = "TOP_RIGHT"
+        accentHex = 0xFF3B82F6L,
+        clockAnchor = "AUTO"
     ),
     LocalWallpaperEntry(
         id = "builtin_alpine_dusk",
@@ -47,8 +56,8 @@ fun defaultBundledWallpapers(): List<LocalWallpaperEntry> = listOf(
         title = "Obsidian Alpine Reflection",
         collection = WallpaperCollection.CINEMA,
         favorite = true,
-        accentHex = 0xFF0EA5E9L, // Ice Blue
-        clockAnchor = "DEPTH_CENTER"
+        accentHex = 0xFF0EA5E9L,
+        clockAnchor = "AUTO"
     ),
     LocalWallpaperEntry(
         id = "builtin_festival_lanterns",
@@ -56,8 +65,8 @@ fun defaultBundledWallpapers(): List<LocalWallpaperEntry> = listOf(
         title = "Heritage Courtyard Lanterns",
         collection = WallpaperCollection.FESTIVAL,
         favorite = false,
-        accentHex = 0xFFF59E0BL, // Festival Gold
-        clockAnchor = "TOP_LEFT"
+        accentHex = 0xFFF59E0BL,
+        clockAnchor = "AUTO"
     ),
     LocalWallpaperEntry(
         id = "builtin_music_vinyl",
@@ -65,8 +74,8 @@ fun defaultBundledWallpapers(): List<LocalWallpaperEntry> = listOf(
         title = "Sapphire Vinyl Studio",
         collection = WallpaperCollection.MUSIC,
         favorite = true,
-        accentHex = 0xFF6366F1L, // Studio Indigo
-        clockAnchor = "TOP_RIGHT"
+        accentHex = 0xFF6366F1L,
+        clockAnchor = "AUTO"
     ),
     LocalWallpaperEntry(
         id = "builtin_family_golden",
@@ -74,23 +83,23 @@ fun defaultBundledWallpapers(): List<LocalWallpaperEntry> = listOf(
         title = "Twilight Shoreline Walk",
         collection = WallpaperCollection.FAMILY,
         favorite = false,
-        accentHex = 0xFFEC4899L, // Warm Sunset Rose
-        clockAnchor = "DEPTH_CENTER"
+        accentHex = 0xFFEC4899L,
+        clockAnchor = "AUTO"
     )
 )
 
 @Serializable
 data class DynamicClockConfig(
     val visible: Boolean = true,
-    val style: String = "IPHONE_DEPTH", // IPHONE_DEPTH (Thin subject-behind clock) or GLASS_PILL
+    val style: String = "IPHONE_DEPTH", // IPHONE_DEPTH (Behind subject lock-screen clock) or GLASS_PILL
     val sizeScale: Float = 1.0f,
-    val anchor: String = "AUTO", // AUTO (uses wallpaper subject anchor), DEPTH_CENTER, TOP_RIGHT, TOP_LEFT, TOP_CENTER, MIDDLE_RIGHT
-    val glassAlpha: Float = 0.34f,
-    val borderAlpha: Float = 0.0f, // Choice A: No border by default
+    val anchor: String = "AUTO", // AUTO (automatically detects where main subject stands and sits behind them)
+    val glassAlpha: Float = 0.52f,
+    val borderAlpha: Float = 0.0f,
     val cornerRadiusDp: Float = 28f,
     val glowAlpha: Float = 0.32f,
-    val fontWeightStyle: String = "LIGHT", // ULTRA_THIN, LIGHT, MEDIUM, BOLD
-    val animationStyle: String = "CROSSFADE", // CROSSFADE, SLIDE, CRISP
+    val fontWeightStyle: String = "BOLD", // ULTRA_THIN, LIGHT, MEDIUM, BOLD (iPhone lock screen look)
+    val animationStyle: String = "CROSSFADE",
     val depthCoupled: Boolean = true
 )
 
@@ -100,7 +109,7 @@ data class WatchlistRecord(
     val title: String,
     val packageName: String,
     val appName: String = "",
-    val availability: String = "UNKNOWN", // INCLUDED, RENT, BUY, UNKNOWN
+    val availability: String = "INCLUDED",
     val watched: Boolean = false
 )
 
@@ -115,42 +124,42 @@ data class FolderRecord(
 data class LauncherProfileConfig(
     val id: String = "default",
     val name: String = "Living Room",
-    val accentHex: Long = 0xFFD97706L,
-    val autoThemeFromWallpaper: Boolean = true, // Dynamic wallpaper color theme matching
-    val glassAlpha: Float = 0.56f,
-    val borderAlpha: Float = 0.18f,
+    val accentHex: Long = 0xFF38BDF8L,
+    val autoThemeFromWallpaper: Boolean = true,
+    val glassAlpha: Float = 0.58f,
+    val borderAlpha: Float = 0.22f,
     val animationsEnabled: Boolean = true,
     val favoritePackages: List<String> = emptyList(),
     val hiddenPackages: Set<String> = emptySet(),
     val customLabels: Map<String, String> = emptyMap(),
-    val customIconPresets: Map<String, String> = emptyMap(), // packageName -> "<THEME>:<FIT>" e.g. "CRIMSON:EMBLEM"
+    val customIconPresets: Map<String, String> = emptyMap(),
     val recentPackages: List<String> = emptyList(),
     val folders: List<FolderRecord> = emptyList(),
     val watchlist: List<WatchlistRecord> = emptyList(),
-    val activeWallpaperId: String = "builtin_ramayana_epic",
+    val activeWallpaperId: String = "builtin_shri_ram_sita",
     val rotationHours: Long = 24L,
     val rotationCollections: Set<WallpaperCollection> = WallpaperCollection.entries.toSet(),
     val lastRotationCategoryIndex: Int = 0,
     val lastRotatedAtEpochMs: Long = 0L,
     val wallpaperBlurDp: Float = 0f,
-    val wallpaperDimAlpha: Float = 0.16f,
+    val wallpaperDimAlpha: Float = 0.14f,
     val depthEnabled: Boolean = true,
     val depthIntensity: Float = 0.65f,
     val screensaverTimeoutSec: Int = 180,
     val showMusicWidget: Boolean = true,
     val showAppLabels: Boolean = true,
-    val appLabelMode: String = "SELECTED_ONLY", // SELECTED_ONLY (Option B) or ALWAYS
-    val iconShapeStyle: String = "TVOS_WIDE", // TVOS_WIDE (Apple TV 16:10 Card), TVOS_SQUIRCLE (Apple Squircle), CLASSIC_GLASS
-    val tvOsGlossSheen: Boolean = true, // Apple tvOS specular glass reflection & 3D depth rim
-    val iconSizeDp: Int = 68,
-    val drawerColumns: Int = 5,
-    val drawerSort: String = "ALPHABETICAL", // ALPHABETICAL, RECENT, CUSTOM
+    val appLabelMode: String = "ALWAYS",
+    val iconShapeStyle: String = "TVOS_SQUIRCLE", // TVOS_SQUIRCLE (Photo 3 & 4 3D Frosted Glass Squircle), TVOS_WIDE, CLASSIC_GLASS
+    val tvOsGlossSheen: Boolean = true,
+    val iconSizeDp: Int = 78,
+    val drawerColumns: Int = 6,
+    val drawerSort: String = "ALPHABETICAL",
     val clock: DynamicClockConfig = DynamicClockConfig(),
     val micOffMode: Boolean = false,
-    val voiceLanguage: String = "MULTILINGUAL", // MULTILINGUAL (English, Hindi, Kannada, Gujarati), EN, HI, KN, GU
+    val voiceLanguage: String = "MULTILINGUAL",
     val voiceSpeechRate: Float = 1.0f,
     val confirmVoiceActions: Boolean = true,
-    val saveSearchHistory: Boolean = false, // Option A: No search history by default
+    val saveSearchHistory: Boolean = false,
     val searchHistory: List<String> = emptyList()
 )
 
@@ -165,7 +174,7 @@ data class PersistedLauncherState(
 }
 
 class ProfileStore(private val context: Context) {
-    private val key = stringPreferencesKey("launcher_state_json_v3")
+    private val key = stringPreferencesKey("launcher_state_json_v4")
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     val stateFlow: Flow<PersistedLauncherState> = context.launcherDataStore.data.map { prefs ->
@@ -174,7 +183,7 @@ class ProfileStore(private val context: Context) {
         } ?: PersistedLauncherState()
         val defaults = defaultBundledWallpapers()
         val existingIds = loaded.wallpapers.map { it.id }.toSet()
-        val mergedWallpapers = loaded.wallpapers + defaults.filter { it.id !in existingIds }
+        val mergedWallpapers = defaults.filter { it.id !in existingIds } + loaded.wallpapers
         loaded.copy(wallpapers = mergedWallpapers.ifEmpty { defaults })
     }
 

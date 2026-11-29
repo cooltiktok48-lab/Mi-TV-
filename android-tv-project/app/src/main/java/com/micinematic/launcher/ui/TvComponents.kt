@@ -1,6 +1,7 @@
 package com.micinematic.launcher.ui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -21,17 +22,23 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -47,12 +54,70 @@ import com.micinematic.launcher.data.FolderRecord
 import com.micinematic.launcher.data.InstalledTvApp
 import java.io.File
 
+/**
+ * Icon-only circular or rounded-square frosted glass button (matches Photo 1 & Photo 4).
+ */
+@Composable
+fun TvIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    sizeDp: Dp = 40.dp,
+    iconSizeDp: Dp = 20.dp,
+    shape: RoundedCornerShape = RoundedCornerShape(999.dp),
+    containerColor: Color = Color(0x38FFFFFF),
+    focusedContainerColor: Color = Color(0xFF38BDF8),
+    iconTint: Color = Color.White,
+    focusedIconTint: Color = Color.White,
+    selected: Boolean = false,
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.12f else 1f,
+        animationSpec = tween(150),
+        label = "iconBtnScale"
+    )
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(sizeDp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(shape)
+            .background(
+                when {
+                    focused -> focusedContainerColor
+                    selected -> focusedContainerColor.copy(alpha = 0.35f)
+                    else -> containerColor
+                }
+            )
+            .border(
+                width = if (focused) 2.dp else 1.dp,
+                color = if (focused) Color.White else if (selected) focusedContainerColor else Color(0x28FFFFFF),
+                shape = shape
+            )
+            .onFocusChanged { focused = it.isFocused }
+            .focusable()
+            .clickable(onClick = onClick)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = if (focused) focusedIconTint else iconTint,
+            modifier = Modifier.size(iconSizeDp)
+        )
+    }
+}
+
 @Composable
 fun TvGlassButton(
     label: String,
     modifier: Modifier = Modifier,
     selected: Boolean = false,
-    accentColor: Color = Color(0xFF3B82F6),
+    accentColor: Color = Color(0xFF38BDF8),
     danger: Boolean = false,
     onClick: () -> Unit
 ) {
@@ -175,162 +240,121 @@ fun TvStepperRow(
     }
 }
 
-@Composable
-fun SmartDynamicIslandStatusPill(
-    mediaPlaying: Boolean,
-    mediaTitle: String,
-    mediaArtist: String,
-    activeProfileName: String,
-    accentColor: Color,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    var focused by remember { mutableStateOf(false) }
-    val statusText = if (mediaPlaying && mediaTitle.isNotBlank()) {
-        "♪ $mediaTitle · ${mediaArtist.ifBlank { "Now Playing" }}"
-    } else {
-        "Wi-Fi Ready · $activeProfileName"
-    }
-
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(
-                Brush.horizontalGradient(
-                    colors = listOf(
-                        Color(0xD9070B14),
-                        Color(0xEB0E1629),
-                        Color(0xD9070B14)
-                    )
-                )
-            )
-            .border(
-                width = if (focused) 2.dp else 1.dp,
-                color = if (focused) Color.White else accentColor.copy(alpha = 0.45f),
-                shape = RoundedCornerShape(999.dp)
-            )
-            .onFocusChanged { focused = it.isFocused }
-            .focusable()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 8.dp)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(RoundedCornerShape(99.dp))
-                    .background(if (mediaPlaying) accentColor else Color(0xFF34D399))
-            )
-            AnimatedContent(
-                targetState = statusText,
-                transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(180)) },
-                label = "islandStatus"
-            ) { txt ->
-                Text(
-                    text = txt,
-                    color = Color.White,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-}
-
+/**
+ * iPhone Lock-Screen Depth Clock + Black Dynamic Island Pill (Photo 2: Screenshot_2026-11-30-04-27-08-87...jpg).
+ *
+ * Renders the black iPhone Dynamic Island pill above giant, tall, bold translucent iOS lock-screen
+ * clock digits ("9:41" / "8:45") that sit in the middle depth layer BEHIND the main subjects
+ * (e.g., behind Lord Ram and Goddess Sita!).
+ */
 @Composable
 fun DynamicIslandClockPill(
     formattedTime: String,
     config: DynamicClockConfig,
     accentColor: Color,
     parallaxX: Float,
+    mediaPlaying: Boolean = false,
+    mediaTitle: String = "",
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
-    val corner = config.cornerRadiusDp.dp
     val shiftX = if (config.depthCoupled) parallaxX * -0.45f else 0f
     val isDepthStyle = config.style == "IPHONE_DEPTH"
+    val parts = formattedTime.split(" ")
+    val timeDigits = parts.firstOrNull() ?: formattedTime
+
     val resolvedWeight = when (config.fontWeightStyle) {
         "ULTRA_THIN" -> FontWeight.Thin
+        "LIGHT" -> FontWeight.Light
         "MEDIUM" -> FontWeight.Medium
-        "BOLD" -> FontWeight.Bold
-        else -> FontWeight.Light
+        else -> FontWeight.Bold
     }
 
     if (isDepthStyle) {
-        val parts = formattedTime.split(" ")
-        val timeDigits = parts.firstOrNull() ?: formattedTime
-        val amPm = parts.getOrNull(1).orEmpty()
-
-        Box(
-            contentAlignment = Alignment.Center,
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
             modifier = modifier
                 .graphicsLayer {
                     translationX = shiftX
-                    scaleX = if (focused) 1.04f else 1f
-                    scaleY = if (focused) 1.04f else 1f
+                    scaleX = if (focused) 1.03f else 1f
+                    scaleY = if (focused) 1.03f else 1f
                 }
-                .clip(RoundedCornerShape(corner))
-                .background(
-                    if (focused) Color(0x38070B14)
-                    else if (config.glowAlpha > 0.08f) accentColor.copy(alpha = (config.glowAlpha * 0.14f).coerceIn(0f, 0.22f))
-                    else Color.Transparent
-                )
-                .then(
-                    if (focused || config.borderAlpha > 0.02f) {
-                        Modifier.border(
-                            width = if (focused) 2.dp else 1.dp,
-                            color = if (focused) Color.White else Color.White.copy(alpha = config.borderAlpha),
-                            shape = RoundedCornerShape(corner)
-                        )
-                    } else Modifier
-                )
                 .onFocusChanged { focused = it.isFocused }
                 .focusable()
                 .clickable(onClick = onClick)
-                .padding(horizontal = 24.dp, vertical = 8.dp)
         ) {
-            AnimatedContent(
-                targetState = timeDigits to amPm,
-                transitionSpec = {
-                    when (config.animationStyle) {
-                        "SLIDE" -> (slideInVertically { it / 2 } + fadeIn(tween(260))) togetherWith
-                            (slideOutVertically { -it / 2 } + fadeOut(tween(200)))
-                        "CRISP" -> fadeIn(tween(80)) togetherWith fadeOut(tween(60))
-                        else -> fadeIn(tween(320)) togetherWith fadeOut(tween(220))
-                    }
-                },
-                label = "depthClockDigits"
-            ) { (digits, meridiem) ->
-                Row(
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = digits,
-                        color = Color.White.copy(alpha = (0.58f + config.glassAlpha * 0.35f).coerceIn(0.45f, 0.94f)),
-                        fontSize = (74f * config.sizeScale).sp,
-                        fontWeight = resolvedWeight,
-                        letterSpacing = 2.sp
+            // Top iPhone Black Dynamic Island Capsule (Photo 2)
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .height(28.dp)
+                    .widthIn(min = 112.dp, max = 260.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color(0xF204060A))
+                    .border(
+                        width = if (focused) 1.5.dp else 1.dp,
+                        color = if (focused) Color.White else Color.White.copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(999.dp)
                     )
-                    if (meridiem.isNotBlank()) {
+                    .padding(horizontal = 14.dp, vertical = 4.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(if (mediaPlaying) accentColor else Color(0xFF1E293B))
+                    )
+                    if (mediaPlaying && mediaTitle.isNotBlank()) {
                         Text(
-                            text = meridiem,
-                            color = accentColor.copy(alpha = 0.88f),
-                            fontSize = (20f * config.sizeScale).sp,
+                            text = mediaTitle,
+                            color = Color.White.copy(alpha = 0.9f),
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
-                            modifier = Modifier.padding(bottom = (12f * config.sizeScale).dp)
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF0F172A))
+                                .border(1.dp, Color(0xFF334155), CircleShape)
                         )
                     }
                 }
             }
+
+            // Giant iPhone Lock-Screen Depth Numerals (Photo 2: 9:41 behind the person)
+            AnimatedContent(
+                targetState = timeDigits,
+                transitionSpec = {
+                    when (config.animationStyle) {
+                        "SLIDE" -> (slideInVertically { it / 3 } + fadeIn(tween(260))) togetherWith
+                            (slideOutVertically { -it / 3 } + fadeOut(tween(200)))
+                        "CRISP" -> fadeIn(tween(80)) togetherWith fadeOut(tween(60))
+                        else -> fadeIn(tween(320)) togetherWith fadeOut(tween(220))
+                    }
+                },
+                label = "iphoneLockClock"
+            ) { digits ->
+                Text(
+                    text = digits,
+                    color = Color(0xFFFFF7ED).copy(alpha = (0.48f + config.glassAlpha * 0.42f).coerceIn(0.52f, 0.88f)),
+                    fontSize = (132f * config.sizeScale).sp,
+                    fontWeight = resolvedWeight,
+                    letterSpacing = (-3).sp,
+                    modifier = Modifier.offset(y = (-14).dp)
+                )
+            }
         }
     } else {
+        val corner = config.cornerRadiusDp.dp
         Box(
             modifier = modifier
                 .graphicsLayer {
@@ -347,70 +371,56 @@ fun DynamicIslandClockPill(
                         )
                     )
                 )
-                .then(
-                    if (focused || config.borderAlpha > 0.02f) {
-                        Modifier.border(
-                            width = if (focused) 2.dp else 1.dp,
-                            color = if (focused) Color.White else Color.White.copy(alpha = config.borderAlpha.coerceIn(0.08f, 0.5f)),
-                            shape = RoundedCornerShape(corner)
-                        )
-                    } else Modifier
+                .border(
+                    width = if (focused) 2.dp else 1.dp,
+                    color = if (focused) Color.White else Color.White.copy(alpha = config.borderAlpha.coerceIn(0.12f, 0.5f)),
+                    shape = RoundedCornerShape(corner)
                 )
                 .onFocusChanged { focused = it.isFocused }
                 .focusable()
                 .clickable(onClick = onClick)
-                .padding(
-                    horizontal = (22f * config.sizeScale).dp,
-                    vertical = (10f * config.sizeScale).dp
-                )
+                .padding(horizontal = 22.dp, vertical = 10.dp)
         ) {
-            AnimatedContent(
-                targetState = formattedTime,
-                transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(200)) },
-                label = "clockText"
-            ) { timeStr ->
-                Text(
-                    text = timeStr,
-                    color = Color.White,
-                    fontSize = (21f * config.sizeScale).sp,
-                    fontWeight = resolvedWeight,
-                    letterSpacing = 1.sp
-                )
-            }
+            Text(
+                text = formattedTime,
+                color = Color.White,
+                fontSize = (22f * config.sizeScale).sp,
+                fontWeight = resolvedWeight
+            )
         }
     }
 }
 
 /**
- * Curated Apple tvOS glass color themes for per-app customization.
+ * Curated 3D Frosted Glass Color Themes (Photo 3 & Photo 4).
  */
 fun resolveTvOsPresetColors(presetKey: String, autoBrandHex: Long): Pair<Color, Color> {
     val theme = presetKey.substringBefore(":", "AUTO")
     return when (theme) {
-        "OBSIDIAN" -> Color(0xFF1E293B) to Color(0xFF090D16)
-        "CRIMSON" -> Color(0xFFDC2626) to Color(0xFF450A0A)
-        "GOLD" -> Color(0xFFD97706) to Color(0xFF451A03)
-        "SAPPHIRE" -> Color(0xFF2563EB) to Color(0xFF0F172A)
-        "EMERALD" -> Color(0xFF10B981) to Color(0xFF064E3B)
-        "VIOLET" -> Color(0xFF7C3AED) to Color(0xFF2E1065)
-        "ROSE" -> Color(0xFFDB2777) to Color(0xFF500724)
+        "OBSIDIAN" -> Color(0xFF334155) to Color(0xFF0B0F19)
+        "CRIMSON" -> Color(0xFFEF4444) to Color(0xFF1E0B10)
+        "GOLD" -> Color(0xFFF59E0B) to Color(0xFF231709)
+        "SAPPHIRE" -> Color(0xFF38BDF8) to Color(0xFF0B192C)
+        "EMERALD" -> Color(0xFF10B981) to Color(0xFF07221B)
+        "VIOLET" -> Color(0xFF8B5CF6) to Color(0xFF19102C)
+        "ROSE" -> Color(0xFFEC4899) to Color(0xFF280B1E)
         else -> {
-            val top = Color(autoBrandHex)
-            val bottom = Color(
-                red = (top.red * 0.35f).coerceIn(0.04f, 1f),
-                green = (top.green * 0.35f).coerceIn(0.04f, 1f),
-                blue = (top.blue * 0.42f).coerceIn(0.06f, 1f),
-                alpha = 1f
-            )
-            top to bottom
+            val glow = Color(autoBrandHex)
+            val base = Color(0xFF0D1322)
+            glow to base
         }
     }
 }
 
 /**
- * Apple TV (tvOS) App Icon Card with 3D parallax focus elevation, widescreen 16:10 or continuous
- * squircle proportion, full-bleed banner or layered 3D emblem, glossy top specular reflection,
- * and long-press OK / Customize support.
+ * 3D Frosted-Glass Squircle App Tile (Exact match to Photo 3 `Screenshot_2026-11-30-04-26-06-48...jpg`
+ * and Photo 4 `file_00000000b3648211a197a67528b73f3e_3f823063.png`).
+ *
+ * Features:
+ * - Translucent dark frosted acrylic squircle with 3D diagonal specular rim
+ * - Radial inner brand glow behind the centered colorful 3D app emblem
+ * - Clean single-line app label inside the lower portion of the card
+ * - Bright glowing cyan/white neon focus border & halo on D-pad selection (like the YouTube tile in Photo 4)
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -420,73 +430,100 @@ fun AppTileCard(
     iconSizeDp: Int,
     showLabel: Boolean,
     selectedOnlyLabels: Boolean = false,
-    iconShapeStyle: String = "TVOS_WIDE",
+    iconShapeStyle: String = "TVOS_SQUIRCLE",
     tvOsGlossSheen: Boolean = true,
     customPreset: String? = null,
-    accentColor: Color,
+    accentColor: Color = Color(0xFF38BDF8),
     isFavorite: Boolean = false,
+    isExternallyFocused: Boolean = false,
     onFocused: () -> Unit = {},
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
+    val activeFocus = focused || isExternallyFocused
+
     val scale by animateFloatAsState(
-        targetValue = if (focused) 1.11f else 1f,
-        animationSpec = tween(175),
-        label = "tvOsScale"
-    )
-    val emblemScale by animateFloatAsState(
-        targetValue = if (focused) 1.08f else 1f,
-        animationSpec = tween(190),
-        label = "tvOsEmblemScale"
+        targetValue = if (activeFocus) 1.08f else 1f,
+        animationSpec = tween(170),
+        label = "tileScale"
     )
     val liftY by animateFloatAsState(
-        targetValue = if (focused) -7f else 0f,
-        animationSpec = tween(175),
-        label = "tvOsLift"
+        targetValue = if (activeFocus) -5f else 0f,
+        animationSpec = tween(170),
+        label = "tileLift"
     )
 
-    val bannerBitmap = remember(app.packageName, app.bannerDrawable) {
-        app.bannerDrawable?.let { runCatching { appRepo.drawableToBitmap(it).asImageBitmap() }.getOrNull() }
-    }
     val iconBitmap = remember(app.packageName, app.iconDrawable) {
         app.iconDrawable?.let { runCatching { appRepo.drawableToBitmap(it).asImageBitmap() }.getOrNull() }
+    }
+    val bannerBitmap = remember(app.packageName, app.bannerDrawable) {
+        app.bannerDrawable?.let { runCatching { appRepo.drawableToBitmap(it).asImageBitmap() }.getOrNull() }
     }
 
     val presetStr = customPreset.orEmpty()
     val fitMode = presetStr.substringAfter(":", "AUTO")
-    val (gradTop, gradBottom) = remember(presetStr, app.dominantColorHex) {
+    val (brandGlow, darkBase) = remember(presetStr, app.dominantColorHex) {
         resolveTvOsPresetColors(presetStr, app.dominantColorHex)
     }
 
-    val isWide = iconShapeStyle == "TVOS_WIDE"
-    val isSquircle = iconShapeStyle == "TVOS_SQUIRCLE"
-    val cardWidth: Dp = when {
-        isWide -> (iconSizeDp * 1.62f).dp
-        isSquircle -> (iconSizeDp * 1.14f).dp
-        else -> (iconSizeDp * 1.25f).dp
-    }
-    val cardHeight: Dp = when {
-        isWide -> iconSizeDp.dp
-        isSquircle -> (iconSizeDp * 1.14f).dp
-        else -> iconSizeDp.dp
-    }
-    val cornerRadius: Dp = when {
-        isWide -> 20.dp
-        isSquircle -> (iconSizeDp * 0.30f).dp
-        else -> 18.dp
-    }
-    val labelVisible = showLabel && (!selectedOnlyLabels || focused)
+    val tileWidth: Dp = (iconSizeDp * 1.48f).dp
+    val tileHeight: Dp = (iconSizeDp * 1.24f).dp
+    val cornerRadius = 22.dp
+    val neonFocusColor = Color(0xFF7DD3FC) // Glowing icy cyan-white neon focus rim from Photo 4
 
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = Modifier
-            .width(cardWidth + 8.dp)
+            .width(tileWidth)
+            .height(tileHeight)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
                 translationY = liftY
             }
+            .then(
+                if (activeFocus) {
+                    Modifier.shadow(
+                        elevation = 22.dp,
+                        shape = RoundedCornerShape(cornerRadius),
+                        ambientColor = neonFocusColor,
+                        spotColor = neonFocusColor
+                    )
+                } else Modifier
+            )
+            .clip(RoundedCornerShape(cornerRadius))
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(
+                        brandGlow.copy(alpha = if (activeFocus) 0.58f else 0.40f),
+                        darkBase.copy(alpha = 0.88f),
+                        Color(0xE6080C15)
+                    )
+                )
+            )
+            .border(
+                width = if (activeFocus) 2.5.dp else 1.2.dp,
+                brush = if (activeFocus) {
+                    Brush.linearGradient(
+                        colors = listOf(
+                            Color.White,
+                            neonFocusColor,
+                            Color.White
+                        )
+                    )
+                } else {
+                    // Photo 3 3D Frosted Acrylic Specular Bevel Rim
+                    Brush.linearGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.42f),
+                            Color.White.copy(alpha = 0.10f),
+                            Color.White.copy(alpha = 0.24f)
+                        )
+                    )
+                },
+                shape = RoundedCornerShape(cornerRadius)
+            )
             .onFocusChanged {
                 focused = it.isFocused
                 if (it.isFocused) onFocused()
@@ -496,139 +533,72 @@ fun AppTileCard(
                 onClick = onClick,
                 onLongClick = onLongClick
             )
-            .padding(vertical = 4.dp)
     ) {
-        // Apple tvOS Layered Glass Icon Card
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .width(cardWidth)
-                .height(cardHeight)
-                .clip(RoundedCornerShape(cornerRadius))
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(gradTop, gradBottom)
-                    )
-                )
-                .border(
-                    width = if (focused) 2.5.dp else 1.dp,
-                    brush = Brush.verticalGradient(
-                        colors = if (focused) {
-                            listOf(Color.White, accentColor.copy(alpha = 0.9f))
-                        } else {
-                            listOf(Color.White.copy(alpha = 0.34f), Color.White.copy(alpha = 0.08f))
-                        }
-                    ),
-                    shape = RoundedCornerShape(cornerRadius)
-                )
-        ) {
-            // Subtle inner ambient radial highlight
+        // Photo 3 Diagonal Frosted Glass Acrylic Sheen
+        if (tvOsGlossSheen) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
-                        Brush.radialGradient(
+                        Brush.linearGradient(
                             colors = listOf(
-                                Color.White.copy(alpha = if (focused) 0.22f else 0.10f),
-                                Color.Transparent
+                                Color.White.copy(alpha = if (activeFocus) 0.22f else 0.14f),
+                                Color.Transparent,
+                                Color.Black.copy(alpha = 0.25f)
                             )
                         )
                     )
             )
+        }
 
-            // Icon / Banner Content Layer
-            val hasCustomFile = app.customIconFilePath != null && File(app.customIconFilePath).exists()
-            when {
-                hasCustomFile -> {
-                    AsyncImage(
-                        model = File(app.customIconFilePath!!),
-                        contentDescription = app.displayLabel,
-                        contentScale = if (fitMode == "EMBLEM") ContentScale.Fit else ContentScale.Crop,
-                        modifier = if (fitMode == "EMBLEM") {
-                            Modifier
-                                .size((cardHeight.value * 0.68f).dp)
-                                .graphicsLayer {
-                                    scaleX = emblemScale
-                                    scaleY = emblemScale
-                                }
-                        } else {
-                            Modifier.fillMaxSize()
-                        }
-                    )
-                }
-                fitMode == "MONOGRAM" -> {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 10.dp)
-                            .graphicsLayer {
-                                scaleX = emblemScale
-                                scaleY = emblemScale
-                            }
-                    ) {
-                        Text(
-                            text = app.displayLabel.take(2).uppercase(),
-                            color = Color.White,
-                            fontSize = (cardHeight.value * 0.34f).sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 1.5.sp
-                        )
-                        if (isWide) {
-                            Text(
-                                text = app.displayLabel,
-                                color = Color.White.copy(alpha = 0.85f),
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+        val hasCustomFile = app.customIconFilePath != null && File(app.customIconFilePath).exists()
+        if (hasCustomFile && fitMode == "COVER") {
+            AsyncImage(
+                model = File(app.customIconFilePath!!),
+                contentDescription = app.displayLabel,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else if (fitMode == "COVER" && bannerBitmap != null) {
+            Image(
+                bitmap = bannerBitmap,
+                contentDescription = app.displayLabel,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            // Centered 3D Emblem + Inside-Bottom Clean Label (Exact match to Photo 4 dock tiles)
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 8.dp, vertical = 8.dp)
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size((iconSizeDp * 0.62f).dp)
+                        .clip(RoundedCornerShape(14.dp))
+                ) {
+                    when {
+                        hasCustomFile -> {
+                            AsyncImage(
+                                model = File(app.customIconFilePath!!),
+                                contentDescription = app.displayLabel,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
                             )
                         }
-                    }
-                }
-                fitMode == "COVER" && (bannerBitmap != null || iconBitmap != null) -> {
-                    Image(
-                        bitmap = (bannerBitmap ?: iconBitmap)!!,
-                        contentDescription = app.displayLabel,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-                isWide && fitMode == "AUTO" && bannerBitmap != null -> {
-                    Image(
-                        bitmap = bannerBitmap,
-                        contentDescription = app.displayLabel,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-                iconBitmap != null -> {
-                    // Apple tvOS Elevated 3D Emblem over ambient brand glass backdrop
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 10.dp)
-                            .graphicsLayer {
-                                scaleX = emblemScale
-                                scaleY = emblemScale
-                            }
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size((cardHeight.value * 0.66f).dp)
-                                .clip(RoundedCornerShape((cardHeight.value * 0.18f).dp))
-                                .background(Color.Black.copy(alpha = 0.18f))
-                                .border(
-                                    0.8.dp,
-                                    Color.White.copy(alpha = 0.24f),
-                                    RoundedCornerShape((cardHeight.value * 0.18f).dp)
-                                )
-                                .padding(4.dp)
-                        ) {
+                        fitMode == "MONOGRAM" -> {
+                            Text(
+                                text = app.displayLabel.take(2).uppercase(),
+                                color = Color.White,
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                        iconBitmap != null -> {
                             Image(
                                 bitmap = iconBitmap,
                                 contentDescription = app.displayLabel,
@@ -636,84 +606,171 @@ fun AppTileCard(
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
+                        else -> {
+                            Text(
+                                text = app.displayLabel.take(2).uppercase(),
+                                color = Color.White,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
-                else -> {
+
+                if (showLabel && (!selectedOnlyLabels || activeFocus)) {
+                    Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = app.displayLabel.take(2).uppercase(),
-                        color = Color.White,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold
+                        text = app.displayLabel,
+                        color = if (activeFocus) Color.White else Color(0xFFE2E8F0),
+                        fontSize = 12.sp,
+                        fontWeight = if (activeFocus) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
                     )
                 }
             }
+        }
+    }
+}
 
-            // Apple tvOS Glossy Top-Edge Specular Glass Reflection Sheen
-            if (tvOsGlossSheen) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height((cardHeight.value * 0.44f).dp)
-                        .align(Alignment.TopCenter)
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.White.copy(alpha = if (focused) 0.26f else 0.14f),
-                                    Color.White.copy(alpha = 0.03f),
-                                    Color.Transparent
-                                )
-                            )
-                        )
+/**
+ * The dedicated 8th tile on the right end of the Home Dock (Photo 4: 9-dots grid icon + "All Apps").
+ */
+@Composable
+fun AllAppsDockTile(
+    iconSizeDp: Int,
+    onFocused: () -> Unit = {},
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.08f else 1f,
+        animationSpec = tween(170),
+        label = "allAppsScale"
+    )
+    val liftY by animateFloatAsState(
+        targetValue = if (focused) -5f else 0f,
+        animationSpec = tween(170),
+        label = "allAppsLift"
+    )
+    val tileWidth: Dp = (iconSizeDp * 1.48f).dp
+    val tileHeight: Dp = (iconSizeDp * 1.24f).dp
+    val cornerRadius = 22.dp
+    val neonFocusColor = Color(0xFF7DD3FC)
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .width(tileWidth)
+            .height(tileHeight)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                translationY = liftY
+            }
+            .clip(RoundedCornerShape(cornerRadius))
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(
+                        Color(0xFF1E293B).copy(alpha = if (focused) 0.72f else 0.50f),
+                        Color(0xE60B0F1A)
+                    )
                 )
-            }
-
-            // Favorite Star Indicator Badge in Top-Right Corner when pinned
-            if (isFavorite) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(6.dp)
-                        .clip(RoundedCornerShape(99.dp))
-                        .background(Color(0x9905070C))
-                        .padding(horizontal = 5.dp, vertical = 1.dp)
-                ) {
-                    Text("★", color = accentColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-
-        // Focused tvOS Ambient Drop Aura Line + Label
-        if (focused) {
-            Spacer(modifier = Modifier.height(4.dp))
-            Box(
-                modifier = Modifier
-                    .width((cardWidth.value * 0.55f).dp)
-                    .height(3.dp)
-                    .clip(RoundedCornerShape(99.dp))
-                    .background(accentColor)
             )
-        }
-
-        if (labelVisible) {
-            Spacer(modifier = Modifier.height(5.dp))
+            .border(
+                width = if (focused) 2.5.dp else 1.2.dp,
+                brush = if (focused) {
+                    Brush.linearGradient(listOf(Color.White, neonFocusColor, Color.White))
+                } else {
+                    Brush.linearGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.38f),
+                            Color.White.copy(alpha = 0.10f),
+                            Color.White.copy(alpha = 0.22f)
+                        )
+                    )
+                },
+                shape = RoundedCornerShape(cornerRadius)
+            )
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused) onFocused()
+            }
+            .focusable()
+            .clickable(onClick = onClick)
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.fillMaxSize().padding(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Apps,
+                contentDescription = "All Apps",
+                tint = Color.White.copy(alpha = 0.92f),
+                modifier = Modifier.size((iconSizeDp * 0.48f).dp)
+            )
+            Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = app.displayLabel,
-                color = if (focused) Color.White else Color(0xD9E2E8F0),
+                text = "All Apps",
+                color = if (focused) Color.White else Color(0xFFE2E8F0),
                 fontSize = 12.sp,
                 fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
+                maxLines = 1
             )
         }
     }
 }
 
 /**
- * Complete Apple tvOS App Icon & Tile Customization Studio.
- * Allows customizing any app's icon from Local TV Storage OR built-in tvOS Glass Theme Presets,
- * changing icon fit mode (Auto Banner/Emblem, 3D Emblem, Full-Bleed Cover, Cinema Monogram),
- * renaming the app, pinning/reordering Favorites, assigning folders, or hiding the app.
+ * Center-Bottom Page Slider Indicator (`[ ━━━  •  •  • ]`) from Photo 4.
+ * Going down and sliding right/left switches cleanly between Home, All Apps, Watchlist, and Settings.
+ */
+@Composable
+fun BottomPageSliderDots(
+    activeIndex: Int,
+    pageCount: Int = 4,
+    onSelectPage: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = modifier
+            .clip(RoundedCornerShape(999.dp))
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    ) {
+        for (i in 0 until pageCount) {
+            val isSelected = i == activeIndex
+            var dotFocused by remember { mutableStateOf(false) }
+            val dotWidth by animateDpAsState(
+                targetValue = if (isSelected) 38.dp else 7.dp,
+                animationSpec = tween(220),
+                label = "sliderDotW"
+            )
+            Box(
+                modifier = Modifier
+                    .width(dotWidth)
+                    .height(7.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(
+                        when {
+                            dotFocused -> Color(0xFF38BDF8)
+                            isSelected -> Color.White
+                            else -> Color.White.copy(alpha = 0.30f)
+                        }
+                    )
+                    .onFocusChanged { dotFocused = it.isFocused }
+                    .focusable()
+                    .clickable { onSelectPage(i) }
+            )
+        }
+    }
+}
+
+/**
+ * Complete 3D Frosted Glass & tvOS App Icon Customization Studio.
  */
 @Composable
 fun TvAppCustomizationDialog(
@@ -744,22 +801,22 @@ fun TvAppCustomizationDialog(
 
     val themes = remember {
         listOf(
-            "AUTO" to "Auto Brand",
-            "OBSIDIAN" to "Apple TV Obsidian",
-            "CRIMSON" to "Cinema Crimson",
-            "GOLD" to "Royal Gold",
-            "SAPPHIRE" to "Sapphire Pulse",
-            "EMERALD" to "Emerald Matrix",
+            "AUTO" to "Auto Brand Glow",
+            "OBSIDIAN" to "3D Dark Glass",
+            "CRIMSON" to "Crimson Glow",
+            "GOLD" to "Golden Amber",
+            "SAPPHIRE" to "Sapphire Neon",
+            "EMERALD" to "Emerald Glass",
             "VIOLET" to "Cyber Violet",
             "ROSE" to "Sunset Rose"
         )
     }
     val fitModes = remember {
         listOf(
-            "AUTO" to "Auto tvOS Banner/Emblem",
-            "EMBLEM" to "3D tvOS Glass Emblem",
-            "COVER" to "Full-Bleed Cover Crop",
-            "MONOGRAM" to "Cinema Monogram Badge"
+            "AUTO" to "3D Frosted Squircle",
+            "EMBLEM" to "Centered 3D Logo",
+            "COVER" to "Full-Bleed Artwork",
+            "MONOGRAM" to "Minimal Monogram"
         )
     }
 
@@ -780,7 +837,6 @@ fun TvAppCustomizationDialog(
                 .border(1.dp, accentColor.copy(alpha = 0.5f), RoundedCornerShape(26.dp))
                 .padding(24.dp)
         ) {
-            // Header with Live Apple tvOS Icon Preview
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -793,8 +849,8 @@ fun TvAppCustomizationDialog(
                     AppTileCard(
                         app = app,
                         appRepo = appRepo,
-                        iconSizeDp = iconSizeDp.coerceIn(56, 72),
-                        showLabel = false,
+                        iconSizeDp = iconSizeDp.coerceIn(64, 78),
+                        showLabel = true,
                         iconShapeStyle = iconShapeStyle,
                         tvOsGlossSheen = tvOsGlossSheen,
                         customPreset = currentPreset,
@@ -804,7 +860,7 @@ fun TvAppCustomizationDialog(
                     )
                     Column {
                         Text(
-                            text = "tvOS Icon Studio · ${app.displayLabel}",
+                            text = "3D Glass Icon Studio · ${app.displayLabel}",
                             color = Color.White,
                             fontSize = 20.sp,
                             fontWeight = FontWeight.Bold
@@ -822,7 +878,6 @@ fun TvAppCustomizationDialog(
                 }
             }
 
-            // 1. Custom Image From TV Storage / USB or Restore
             Text("1. Custom Icon Image (Local TV Storage / USB or System Picker):", color = Color(0xCCFFFFFF), fontSize = 13.sp, fontWeight = FontWeight.Medium)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 TvGlassButton("Browse TV Gallery Image", selected = true, accentColor = accentColor, onClick = onPickLocalCustomIcon)
@@ -832,8 +887,7 @@ fun TvAppCustomizationDialog(
                 }
             }
 
-            // 2. Built-in Apple tvOS Glass Theme Backdrop Presets
-            Text("2. Apple tvOS Glass Backdrop Theme:", color = Color(0xCCFFFFFF), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Text("2. 3D Frosted Glass Glow Theme:", color = Color(0xCCFFFFFF), fontSize = 13.sp, fontWeight = FontWeight.Medium)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(themes, key = { it.first }) { (themeCode, label) ->
                     val (swatchColor, _) = resolveTvOsPresetColors("$themeCode:$activeFit", app.dominantColorHex)
@@ -847,8 +901,7 @@ fun TvAppCustomizationDialog(
                 }
             }
 
-            // 3. Apple tvOS Icon Layout / Fit Style
-            Text("3. tvOS Icon Layout Mode:", color = Color(0xCCFFFFFF), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Text("3. Icon Layout Mode:", color = Color(0xCCFFFFFF), fontSize = 13.sp, fontWeight = FontWeight.Medium)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(fitModes, key = { it.first }) { (fitCode, label) ->
                     TvGlassButton(
@@ -861,7 +914,6 @@ fun TvAppCustomizationDialog(
                 }
             }
 
-            // 4. Favorites Dock Order, Rename & Visibility
             Text("4. Home Dock, Label & Visibility:", color = Color(0xCCFFFFFF), fontSize = 13.sp, fontWeight = FontWeight.Medium)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 TvGlassButton(

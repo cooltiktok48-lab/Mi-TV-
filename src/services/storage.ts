@@ -1,7 +1,7 @@
 import { LauncherState } from '../types/launcher';
 import { createInitialLauncherState } from '../data/defaults';
 
-const STATE_KEY = 'mi_cinematic_launcher_state_v1';
+const STATE_KEY = 'mi_cinematic_launcher_state_v4';
 const DB_NAME = 'mi_cinematic_launcher_media';
 const DB_VERSION = 1;
 const STORE_NAME = 'blobs';

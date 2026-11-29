@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Search,
   Mic,
+  Settings,
+  Wifi,
   Gamepad2,
   ExternalLink,
   X,
@@ -72,7 +74,7 @@ export default function App() {
 
   // Audio state
   const [activeTrackId, setActiveTrackId] = useState<string>(
-    () => loadLauncherState().tracks[0]?.id ?? 'track-nocturne'
+    () => loadLauncherState().tracks[0]?.id ?? 'track-satranga'
   );
   const [audioSnap, setAudioSnap] = useState<AudioSnapshot>(() =>
     launcherAudioEngine.getSnapshot()
@@ -594,15 +596,16 @@ export default function App() {
       const anyModalOpen =
         musicPlayerOpen || searchOpen || voiceOpen || profilesOpen || Boolean(launchingItem);
 
-      if (activeScreen === 'home' && !anyModalOpen && favoriteApps.length > 0) {
+      if (activeScreen === 'home' && !anyModalOpen) {
+        const dockTotal = Math.min(7, favoriteApps.length) + 1; // 7 favorites + 8th All Apps tile
         if (key === 'ArrowRight') {
-          const next = (focusedFavIndex + 1) % favoriteApps.length;
+          const next = (focusedFavIndex + 1) % dockTotal;
           setFocusedFavIndex(next);
           document.querySelector<HTMLElement>(`[data-home-fav="${next}"]`)?.focus();
           return;
         }
         if (key === 'ArrowLeft') {
-          const prev = (focusedFavIndex - 1 + favoriteApps.length) % favoriteApps.length;
+          const prev = (focusedFavIndex - 1 + dockTotal) % dockTotal;
           setFocusedFavIndex(prev);
           document.querySelector<HTMLElement>(`[data-home-fav="${prev}"]`)?.focus();
           return;
@@ -624,10 +627,15 @@ export default function App() {
 
       if (key === 'Enter') {
         const activeEl = document.activeElement as HTMLElement | null;
+        const dockFavCount = Math.min(7, favoriteApps.length);
         if (activeEl && activeEl !== document.body) {
           activeEl.click();
-        } else if (activeScreen === 'home' && !anyModalOpen && favoriteApps[focusedFavIndex]) {
-          handleLaunchApp(favoriteApps[focusedFavIndex]);
+        } else if (activeScreen === 'home' && !anyModalOpen) {
+          if (focusedFavIndex === dockFavCount) {
+            setActiveScreen('apps');
+          } else if (favoriteApps[focusedFavIndex]) {
+            handleLaunchApp(favoriteApps[focusedFavIndex]);
+          }
         }
       }
     },
@@ -746,98 +754,131 @@ export default function App() {
           screensaverActive ? 'opacity-0 pointer-events-none' : 'opacity-100'
         }`}
       >
-        {/* Clean 3-Zone Top Navigation Bar */}
-        <header className="fixed top-0 inset-x-0 z-30 flex items-center justify-between gap-3 md:gap-8 px-4 md:px-12 py-4 md:py-5">
-          {/* Zone 1: Single-line brand wordmark */}
-          <button
-            type="button"
-            onClick={() => setActiveScreen('home')}
-            className="tv-focusable hidden sm:inline-flex text-sm md:text-base font-semibold tracking-[0.14em] text-white/95 whitespace-nowrap shrink-0 rounded-lg px-1.5 py-1 cursor-pointer"
-            style={{ fontFamily: 'var(--font-display)' }}
-          >
-            MI CINEMATIC
-          </button>
+        {/* Minimal Icon-Only Top Bar (Exact Photo 4 Top Header: Left MI Logo, Right Search | Settings | Wi-Fi | Mic | Time) */}
+        <header className="fixed top-0 inset-x-0 z-30 flex items-center justify-between gap-4 px-6 sm:px-10 md:px-12 py-4">
+          {/* Top-Left: Geometric MI Mark + Contextual Sub-Screen Pills when not on Home */}
+          <div className="flex items-center gap-4">
+            <button
+              type="button"
+              onClick={() => setActiveScreen('home')}
+              title="MI Cinematic Home"
+              className="tv-focusable inline-flex items-center gap-2 px-2.5 py-1 rounded-xl hover:bg-white/10 cursor-pointer"
+            >
+              <span
+                className="text-xl sm:text-2xl font-black tracking-tighter text-white drop-shadow-[0_2px_10px_rgba(0,0,0,0.5)]"
+                style={{ fontFamily: 'var(--font-display)' }}
+              >
+                MI
+              </span>
+            </button>
 
-          {/* Zone 2: Clean single-line navigation links (Home · Watchlist · Apps · Settings) */}
-          <nav
-            aria-label="Primary Launcher Navigation"
-            className="flex items-center gap-4 sm:gap-6 md:gap-8 overflow-x-auto max-w-full"
-          >
-            {navItems.map((item) => {
-              const active = activeScreen === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setActiveScreen(item.id)}
-                  className={`tv-focusable relative py-1.5 px-1 text-sm md:text-base font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                    active ? 'text-white' : 'text-slate-300/80 hover:text-white'
-                  }`}
-                >
-                  <span>{item.label}</span>
-                  <span
-                    className={`absolute left-0 right-0 -bottom-0.5 h-[2px] rounded-full bg-white transition-opacity duration-200 ${
-                      active ? 'opacity-100' : 'opacity-0'
-                    }`}
-                  />
-                </button>
-              );
-            })}
-          </nav>
+            {activeScreen !== 'home' && (
+              <nav
+                aria-label="Launcher Pages"
+                className="flex items-center gap-1.5 px-2 py-1 rounded-full bg-black/35 backdrop-blur-md border border-white/15"
+              >
+                {navItems.map((item) => {
+                  const active = activeScreen === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setActiveScreen(item.id)}
+                      className={`tv-focusable px-3 py-1 rounded-full text-xs font-semibold cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-white text-slate-950'
+                          : 'text-amber-50/80 hover:text-white'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </nav>
+            )}
+          </div>
 
-          {/* Zone 3: Minimal utility controls (Search, Voice, Remote toggle, Profile) */}
-          <div className="flex items-center gap-1.5 md:gap-2 shrink-0">
+          {/* Top-Right: Icon-Only Cluster (Search | Settings | Wi-Fi | Mic | 8:45 PM) matching Photo 4 */}
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <button
               type="button"
               onClick={() => setSearchOpen(true)}
-              aria-label="Search launcher"
+              aria-label="Search"
               title="Search (/)"
-              className="tv-focusable p-2 rounded-xl text-slate-200 hover:text-white hover:bg-white/10 cursor-pointer"
+              className="tv-focusable p-2 rounded-full text-amber-50/90 hover:text-white hover:bg-white/15 cursor-pointer transition-colors"
             >
-              <Search size={17} />
+              <Search size={18} />
             </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setActiveScreen((cur) => (cur === 'settings' ? 'home' : 'settings'))
+              }
+              aria-label="Launcher Settings"
+              title="Launcher Settings"
+              className={`tv-focusable p-2 rounded-full cursor-pointer transition-colors ${
+                activeScreen === 'settings'
+                  ? 'bg-white/20 text-white'
+                  : 'text-amber-50/90 hover:text-white hover:bg-white/15'
+              }`}
+            >
+              <Settings size={18} />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setSettingsInitialSection('system');
+                setActiveScreen('settings');
+              }}
+              aria-label="Wi-Fi & Network Settings"
+              title="Wi-Fi & Android TV System Settings"
+              className="tv-focusable p-2 rounded-full text-amber-50/90 hover:text-white hover:bg-white/15 cursor-pointer transition-colors"
+            >
+              <Wifi size={18} />
+            </button>
+
             <button
               type="button"
               onClick={() => setVoiceOpen(true)}
-              aria-label="Voice assistant"
+              aria-label="Voice Assistant"
               title="Voice Assistant (V)"
-              className="tv-focusable p-2 rounded-xl text-slate-200 hover:text-white hover:bg-white/10 cursor-pointer"
+              className="tv-focusable p-2 rounded-full text-amber-50/90 hover:text-white hover:bg-white/15 cursor-pointer transition-colors"
             >
-              <Mic size={17} />
+              <Mic size={18} />
             </button>
+
             <button
               type="button"
               onClick={() => setRemoteOpen((v) => !v)}
               aria-label="Toggle TV remote simulator"
               title="On-Screen TV Remote (R)"
-              className={`tv-focusable hidden sm:inline-flex p-2 rounded-xl cursor-pointer ${
+              className={`tv-focusable hidden sm:inline-flex p-2 rounded-full cursor-pointer transition-colors ${
                 remoteOpen
-                  ? 'bg-blue-600/35 text-white'
-                  : 'text-slate-200 hover:text-white hover:bg-white/10'
+                  ? 'bg-amber-400/30 text-white'
+                  : 'text-amber-50/85 hover:text-white hover:bg-white/15'
               }`}
             >
-              <Gamepad2 size={17} />
+              <Gamepad2 size={18} />
             </button>
+
+            {/* Compact Top-Right Clock Readout (e.g. "8:45 PM" in Photo 4) */}
             <button
               type="button"
               onClick={() => setProfilesOpen(true)}
-              title={`Active profile: ${activeProfile.name}`}
-              className="tv-focusable ml-0.5 inline-flex items-center gap-2 pl-1.5 pr-1.5 sm:pr-3 py-1 rounded-full bg-white/10 hover:bg-white/18 border border-white/15 cursor-pointer"
+              title={`Active Profile: ${activeProfile.name} — Click to switch profiles`}
+              className="tv-focusable ml-1 text-xs sm:text-sm font-semibold tracking-tight text-amber-50/95 hover:text-white tabular-nums cursor-pointer"
             >
-              <span
-                className="w-6 h-6 rounded-full flex items-center justify-center text-xs font-semibold text-white shrink-0"
-                style={{ backgroundColor: activeProfile.avatarColor }}
-              >
-                {activeProfile.name.slice(0, 1).toUpperCase()}
-              </span>
-              <span className="hidden sm:inline text-xs font-medium text-white whitespace-nowrap max-w-[96px] truncate">
-                {activeProfile.name}
-              </span>
+              {new Date().toLocaleTimeString([], {
+                hour: 'numeric',
+                minute: '2-digit',
+              })}
             </button>
           </div>
         </header>
 
-        {/* Dynamic Island 12-Hour AM/PM Clock Pill (Home Only, Adaptive Safe Placement) */}
+        {/* iPhone Lock-Screen Depth Clock + Dynamic Island Behind Subjects (Home Only) */}
         {activeScreen === 'home' && !screensaverActive && (
           <DynamicIslandClock
             settings={activeProfile.clock}
@@ -855,6 +896,7 @@ export default function App() {
           <HomeView
             profile={activeProfile}
             favoriteApps={favoriteApps}
+            tracks={state.tracks}
             activeTrack={activeTrack}
             audio={audioSnap}
             focusedFavIndex={focusedFavIndex}
@@ -877,6 +919,9 @@ export default function App() {
             onTogglePlay={() => void launcherAudioEngine.togglePlay()}
             onPrevTrack={handlePrevTrack}
             onNextTrack={handleNextTrack}
+            onSelectTrack={handleSelectTrack}
+            onSeek={(sec) => launcherAudioEngine.seek(sec)}
+            onNavigateScreen={setActiveScreen}
           />
         )}
 
@@ -1068,6 +1113,7 @@ export default function App() {
             }));
           }}
           onImportLocalAudio={handleImportLocalAudio}
+          onOpenAppsDrawer={() => setActiveScreen('apps')}
         />
 
         {/* Search Overlay */}
