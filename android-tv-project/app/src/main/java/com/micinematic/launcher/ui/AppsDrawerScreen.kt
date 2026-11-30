@@ -2,6 +2,8 @@ package com.micinematic.launcher.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -9,12 +11,23 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Wallpaper
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.micinematic.launcher.data.AppDiscoveryRepository
@@ -25,11 +38,87 @@ import com.micinematic.launcher.data.LauncherProfileConfig
 private enum class DrawerFilter { ALL, FAVORITES, RECENT, FOLDERS, HIDDEN }
 
 @Composable
+private fun TvDrawerWidgetCard(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    tint: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = modifier
+            .height(64.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(
+                Brush.linearGradient(
+                    colors = if (focused) {
+                        listOf(tint.copy(alpha = 0.38f), Color(0xD9161E31))
+                    } else {
+                        listOf(Color(0xBF12192A), Color(0xCC0A0E18))
+                    }
+                )
+            )
+            .border(
+                width = if (focused) 2.dp else 1.dp,
+                color = if (focused) Color.White else Color.White.copy(alpha = 0.18f),
+                shape = RoundedCornerShape(18.dp)
+            )
+            .onFocusChanged { focused = it.isFocused }
+            .focusable()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(tint.copy(alpha = 0.24f))
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = title,
+                tint = tint,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = Color.White,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                color = Color(0xFFB6C2D9),
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
 fun AppsDrawerScreen(
     profile: LauncherProfileConfig,
     installedApps: List<InstalledTvApp>,
     appRepo: AppDiscoveryRepository,
     accentColor: Color,
+    nowPlayingTitle: String = "Satranga",
+    nowPlayingArtist: String = "Arijit Singh",
+    activeWallpaperTitle: String = "Shri Ram & Sita",
+    mediaPermissionGranted: Boolean = false,
+    onOpenMusicPlayer: () -> Unit = {},
+    onCycleWallpaper: () -> Unit = {},
+    onOpenNotificationAccess: () -> Unit = {},
     onLaunchApp: (InstalledTvApp) -> Unit,
     onToggleFavorite: (String) -> Unit,
     onMoveFavorite: (String, Int) -> Unit,
@@ -92,9 +181,43 @@ fun AppsDrawerScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = 64.dp)
+                .padding(top = 60.dp)
         ) {
-            // Filter & Action Toolbar
+            // Organized Widgets Strip (Slide-Right All Apps & Widgets Page)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                TvDrawerWidgetCard(
+                    icon = Icons.Rounded.MusicNote,
+                    title = nowPlayingTitle.ifBlank { "Music Player" },
+                    subtitle = "$nowPlayingArtist · Open Golden Player",
+                    tint = Color(0xFFF5B841),
+                    modifier = Modifier.weight(1f),
+                    onClick = onOpenMusicPlayer
+                )
+                TvDrawerWidgetCard(
+                    icon = Icons.Rounded.Wallpaper,
+                    title = activeWallpaperTitle,
+                    subtitle = "Tap to cycle depth wallpaper",
+                    tint = Color(0xFF38BDF8),
+                    modifier = Modifier.weight(1f),
+                    onClick = onCycleWallpaper
+                )
+                TvDrawerWidgetCard(
+                    icon = if (mediaPermissionGranted) Icons.Rounded.AutoAwesome else Icons.Rounded.NotificationsActive,
+                    title = if (mediaPermissionGranted) "tvOS Icon Studio" else "Music Notification Access",
+                    subtitle = if (mediaPermissionGranted) "Style: $shapeLabel · Customize icons" else "Grant access for Spotify & YT Music",
+                    tint = if (mediaPermissionGranted) Color(0xFFA78BFA) else Color(0xFFFBBF24),
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        if (mediaPermissionGranted) customizeMode = !customizeMode
+                        else onOpenNotificationAccess()
+                    }
+                )
+            }
+
+            // Clean Filter & Action Toolbar
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -120,7 +243,7 @@ fun AppsDrawerScreen(
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TvGlassButton(
-                        label = if (customizeMode) "tvOS Icon Studio: ON" else "Customize Icons",
+                        label = if (customizeMode) "Icon Studio: ON" else "Customize Icons",
                         selected = customizeMode,
                         accentColor = accentColor
                     ) { customizeMode = !customizeMode }

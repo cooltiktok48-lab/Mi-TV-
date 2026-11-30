@@ -14,15 +14,22 @@ android {
         applicationId = "com.micinematic.tv.launcher"
         minSdk = 28 // Xiaomi / Mi Android TV 9 baseline
         targetSdk = 34
-        versionCode = 10
-        versionName = "4.1.0"
+        versionCode = 11
+        versionName = "4.2.0"
         vectorDrawables.useSupportLibrary = true
     }
 
     signingConfigs {
         create("permanentRelease") {
-            storeFile = file("mi-cinematic-release.p12")
-            storeType = "PKCS12"
+            val jksFile = file("mi-cinematic-release.jks")
+            val p12File = file("mi-cinematic-release.p12")
+            if (jksFile.exists()) {
+                storeFile = jksFile
+                storeType = "JKS"
+            } else {
+                storeFile = p12File
+                storeType = "PKCS12"
+            }
             storePassword = "micinematic123"
             keyAlias = "micinematic"
             keyPassword = "micinematic123"

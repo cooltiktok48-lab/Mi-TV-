@@ -18,20 +18,38 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Prepare Permanent Signing Keystore
+        run: |
+          rm -f app/mi-cinematic-release.jks
+          keytool -importkeystore \
+            -srckeystore app/mi-cinematic-release.p12 -srcstoretype PKCS12 -srcstorepass micinematic123 -srcalias micinematic \
+            -destkeystore app/mi-cinematic-release.jks -deststoretype JKS -deststorepass micinematic123 -destkeypass micinematic123 -destalias micinematic -noprompt
+          keytool -list -keystore app/mi-cinematic-release.jks -storepass micinematic123
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: '8.7'
           cache-disabled: true
 
-      - name: Build Signed Release & Debug APKs
-        run: gradle :app:assembleRelease :app:assembleDebug -x lint -x lintVitalRelease --stacktrace
+      - name: Build Signed Release APK
+        run: gradle :app:assembleRelease --stacktrace
+
+      - name: Verify Release APK Signature
+        run: |
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name "apksigner" | sort -V | tail -n 1)
+          APK_FILE=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          echo "Verifying $APK_FILE with $APKSIGNER"
+          "$APKSIGNER" verify --verbose "$APK_FILE"
 
       - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: mi-cinematic-launcher-release-apk
           path: app/build/outputs/apk/release/*.apk
+
+      - name: Build Signed Debug APK
+        run: gradle :app:assembleDebug --stacktrace
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4

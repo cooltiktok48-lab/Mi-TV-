@@ -1084,6 +1084,17 @@ fun LauncherRootScreen(
                                 installedApps = installedApps,
                                 appRepo = appRepo,
                                 accentColor = accentColor,
+                                nowPlayingTitle = if (mediaState.hasActiveSession && mediaState.title.isNotBlank()) mediaState.title else localAudioState.currentTrack?.title ?: "Satranga",
+                                nowPlayingArtist = if (mediaState.hasActiveSession && mediaState.artist.isNotBlank()) mediaState.artist else localAudioState.currentTrack?.artist ?: "Arijit Singh",
+                                activeWallpaperTitle = activeWallpaper?.title ?: "Shri Ram & Sita",
+                                mediaPermissionGranted = mediaState.permissionGranted,
+                                onOpenMusicPlayer = { showMusicPlayer = true },
+                                onCycleWallpaper = { rotateWallpaper(1) },
+                                onOpenNotificationAccess = {
+                                    mediaBridge.openNotificationAccessSettings()
+                                        .onSuccess { hint -> homeToast = hint }
+                                        .onFailure { err -> homeToast = err.message }
+                                },
                                 onLaunchApp = { launchInstalledApp(it) },
                                 onToggleFavorite = { pkg ->
                                     scope.launch {
