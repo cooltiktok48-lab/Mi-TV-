@@ -25,6 +25,8 @@ import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -102,14 +104,15 @@ fun LauncherRootScreen(
     var focusedFavIndex by remember { mutableIntStateOf(0) }
     var formattedClock by remember { mutableStateOf(format12HourTime()) }
     var homeToast by remember { mutableStateOf<String?>(null) }
-    var musicLiked by remember { mutableStateOf(false) }
-    var musicShuffle by remember { mutableStateOf(false) }
-    var musicRepeat by remember { mutableStateOf(false) }
 
     var localPickerMode by remember { mutableStateOf<String?>(null) }
     var localPickerCollection by remember { mutableStateOf(WallpaperCollection.CUSTOM) }
     var scannedImages by remember { mutableStateOf<List<DeviceImageItem>>(emptyList()) }
     var pendingVoiceConfirm by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+
+    // The compact glass pill sits in the top bar (as in the Home mockup); other styles/positions float.
+    val clockInTopBar = activeProfile.clock.visible &&
+        activeProfile.clock.style == "GLASS_PILL" && activeProfile.clock.anchor == "TOP_RIGHT"
 
     val activeWallpaper = persistedState.wallpapers.firstOrNull { it.id == activeProfile.activeWallpaperId }
         ?: persistedState.wallpapers.firstOrNull()
@@ -259,14 +262,14 @@ fun LauncherRootScreen(
                 "Opening Notification Access settings for the music player."
             }
             "play music" in cmd || "resume" in cmd -> {
-                if (mediaState.hasActiveSession || localAudioState.tracks.isEmpty()) mediaBridge.togglePlayPause()
-                else localAudioPlayer.togglePlayPause()
+                if (resolveNowPlaying(mediaState, localAudioState)?.isLocal == true) localAudioPlayer.togglePlayPause()
+                else mediaBridge.togglePlayPause()
                 "Toggled music playback."
             }
             "pause" in cmd -> {
-                if (mediaState.hasActiveSession || localAudioState.tracks.isEmpty()) mediaBridge.togglePlayPause()
-                else localAudioPlayer.togglePlayPause()
-                "Paused music playback."
+                if (resolveNowPlaying(mediaState, localAudioState)?.isLocal == true) localAudioPlayer.togglePlayPause()
+                else mediaBridge.togglePlayPause()
+                "Toggled music playback."
             }
             "music" in cmd -> {
                 showVoice = false
@@ -359,7 +362,7 @@ fun LauncherRootScreen(
         // LAYER 2 (MIDDLE DEPTH PLANE): IPHONE LOCK-SCREEN CLOCK + DYNAMIC ISLAND
         // Automatically positioned BEHIND the main subjects (Lord Ram & Sita or any hero!)
         // =========================================================================
-        if (activeTab == TvTab.HOME && !screensaverActive && !showMusicPlayer && activeProfile.clock.visible) {
+        if (activeTab == TvTab.HOME && !screensaverActive && !showMusicPlayer && activeProfile.clock.visible && !clockInTopBar) {
             val subjectCenterX = depthAnalysis?.subjectCenterXFraction ?: 0.395f
             val horizontalBias = ((subjectCenterX - 0.5f) * 2f).coerceIn(-0.65f, 0.65f)
             val resolvedAlignment = when (activeProfile.clock.anchor) {
@@ -375,8 +378,8 @@ fun LauncherRootScreen(
                 config = activeProfile.clock,
                 accentColor = accentColor,
                 parallaxX = parallaxX,
-                mediaPlaying = mediaState.isPlaying || localAudioState.isPlaying,
-                mediaTitle = if (mediaState.hasActiveSession) mediaState.title else localAudioState.currentTrack?.title.orEmpty(),
+                mediaPlaying = resolveNowPlaying(mediaState, localAudioState)?.isPlaying == true,
+                mediaTitle = resolveNowPlaying(mediaState, localAudioState)?.title.orEmpty(),
                 modifier = Modifier
                     .align(resolvedAlignment)
                     .padding(top = 26.dp)
@@ -439,15 +442,14 @@ fun LauncherRootScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 36.dp, vertical = 22.dp)
+                    .padding(horizontal = 40.dp, vertical = 24.dp)
             ) {
-                // TOP BAR (Exact match to Photo 4: Left "MI" logo, Right Search | Settings | Wi-Fi | Time)
+                // TOP BAR: small Mi logo left; search | settings | Wi-Fi and the frosted 12-hour clock pill right.
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth().align(Alignment.TopStart)
                 ) {
-                    // Left: Geometric "MI" Logo + Optional Back to Home pill when on another page
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -458,20 +460,25 @@ fun LauncherRootScreen(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(if (miLogoFocused) Color(0x33FFFFFF) else Color.Transparent)
+                                .border(
+                                    width = if (miLogoFocused) 2.dp else 0.dp,
+                                    color = if (miLogoFocused) Color.White else Color.Transparent,
+                                    shape = RoundedCornerShape(10.dp)
+                                )
                                 .onFocusChanged { miLogoFocused = it.isFocused }
                                 .focusable()
                                 .clickable {
                                     if (activeTab != TvTab.HOME) activeTab = TvTab.HOME
                                     else rotateWallpaper(1)
                                 }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
                         ) {
                             Text(
-                                text = "MI",
+                                text = "mi",
                                 color = Color.White,
                                 fontSize = 22.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = 1.sp
+                                fontWeight = FontWeight.Black,
+                                letterSpacing = 0.5.sp
                             )
                         }
 
@@ -479,37 +486,36 @@ fun LauncherRootScreen(
                             TvIconButton(
                                 icon = Icons.Rounded.Home,
                                 contentDescription = "Back to Home",
-                                sizeDp = 36.dp,
+                                sizeDp = 34.dp,
                                 iconSizeDp = 18.dp
                             ) { activeTab = TvTab.HOME }
                         }
                     }
 
-                    // Right: Clean Icon-Only Controls (Search | Settings | Wi-Fi | Voice | Time) — Photo 4
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         TvIconButton(
                             icon = Icons.Rounded.Search,
                             contentDescription = "Search",
-                            sizeDp = 38.dp,
-                            iconSizeDp = 20.dp,
+                            sizeDp = 34.dp,
+                            iconSizeDp = 19.dp,
                             containerColor = Color.Transparent
                         ) { showSearch = true }
 
                         Box(
                             modifier = Modifier
                                 .width(1.dp)
-                                .height(18.dp)
+                                .height(16.dp)
                                 .background(Color.White.copy(alpha = 0.28f))
                         )
 
                         TvIconButton(
                             icon = Icons.Rounded.Settings,
                             contentDescription = "Settings",
-                            sizeDp = 38.dp,
-                            iconSizeDp = 20.dp,
+                            sizeDp = 34.dp,
+                            iconSizeDp = 19.dp,
                             containerColor = Color.Transparent,
                             selected = activeTab == TvTab.SETTINGS
                         ) {
@@ -519,386 +525,62 @@ fun LauncherRootScreen(
                         TvIconButton(
                             icon = Icons.Rounded.Wifi,
                             contentDescription = "Wi-Fi Settings",
-                            sizeDp = 38.dp,
-                            iconSizeDp = 20.dp,
+                            sizeDp = 34.dp,
+                            iconSizeDp = 19.dp,
                             containerColor = Color.Transparent
                         ) {
                             quickSettings.openWifiSettings().onFailure { homeToast = it.message }
                         }
 
-                        TvIconButton(
-                            icon = Icons.Rounded.Mic,
-                            contentDescription = "Voice Assistant",
-                            sizeDp = 38.dp,
-                            iconSizeDp = 19.dp,
-                            containerColor = Color.Transparent
-                        ) { showVoice = true }
-
-                        // Top-Right Compact Time Readout (8:45 PM) from Photo 4
-                        Column(
-                            horizontalAlignment = Alignment.End,
-                            modifier = Modifier
-                                .padding(start = 6.dp)
-                                .clickable { showProfiles = true }
-                        ) {
-                            Text(
-                                text = formattedClock,
-                                color = Color.White,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                        if (clockInTopBar) {
+                            DynamicIslandClockPill(
+                                formattedTime = formattedClock,
+                                config = activeProfile.clock,
+                                accentColor = accentColor,
+                                parallaxX = 0f,
+                                modifier = Modifier.padding(start = 6.dp)
+                            ) {
+                                settingsInitialTab = SettingsTab.HOME_CLOCK
+                                activeTab = TvTab.SETTINGS
+                            }
                         }
                     }
                 }
 
-                // =====================================================================
-                // HOME SCREEN CONTENT (Exact match to Photo 4:
-                // - Right-Side Frosted Glass Music Card + "Up Next" Card
-                // - Bottom 3D Frosted Glass Squircle App Dock + "All Apps" 9-Dots Tile
-                // - Bottom-Center [ ━━━ • • • ] Slider Dots
-                // - Bottom-Right "Press ▶ to play / pause" Capsule)
-                // =====================================================================
+                // HOME: frosted music card on the right, favourites dock + All Apps along the bottom,
+                // and a small section switcher (Home / All Apps / Watchlist / Settings).
                 if (activeTab == TvTab.HOME) {
-                    // RIGHT-SIDE FROSTED GLASS MUSIC PLAYER CARD + "UP NEXT" CARD (Photo 4)
                     if (activeProfile.showMusicWidget) {
-                        val usingExternal = mediaState.hasActiveSession
-                        val isPlayingNow = if (usingExternal) mediaState.isPlaying else localAudioState.isPlaying
-                        val widgetTitle = when {
-                            usingExternal && mediaState.title.isNotBlank() -> mediaState.title
-                            localAudioState.currentTrack != null -> localAudioState.currentTrack!!.title
-                            else -> "Satranga"
-                        }
-                        val widgetArtist = when {
-                            usingExternal && mediaState.artist.isNotBlank() -> mediaState.artist
-                            localAudioState.currentTrack != null -> localAudioState.currentTrack!!.artist
-                            else -> "Arijit Singh"
-                        }
-                        val posMs = if (usingExternal && mediaState.durationMs > 0L) mediaState.positionMs
-                        else if (localAudioState.durationMs > 0L) localAudioState.positionMs
-                        else 84_000L
-                        val durMs = if (usingExternal && mediaState.durationMs > 0L) mediaState.durationMs
-                        else if (localAudioState.durationMs > 0L) localAudioState.durationMs
-                        else 232_000L
-                        val progress = if (durMs > 0L) (posMs.toFloat() / durMs.toFloat()).coerceIn(0f, 1f) else 0.36f
-
-                        val nextTrackTitle = if (localAudioState.tracks.size > 1) {
-                            localAudioState.tracks[(localAudioState.currentIndex + 1) % localAudioState.tracks.size].title
-                        } else "Kesariya"
-                        val nextTrackArtist = if (localAudioState.tracks.size > 1) {
-                            localAudioState.tracks[(localAudioState.currentIndex + 1) % localAudioState.tracks.size].artist
-                        } else "Arijit Singh"
-
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        HomeMusicCard(
+                            media = mediaState,
+                            local = localAudioState,
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
-                                .padding(top = 62.dp)
-                                .width(366.dp)
-                        ) {
-                            // 1. Main Frosted-Glass Music Player Card (Photo 4)
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(24.dp))
-                                    .background(
-                                        Brush.linearGradient(
-                                            colors = listOf(
-                                                Color(0xCC161F33),
-                                                Color(0xD90E1422),
-                                                Color(0xE60B0F1A)
-                                            )
-                                        )
-                                    )
-                                    .border(
-                                        1.dp,
-                                        Brush.linearGradient(
-                                            listOf(
-                                                Color.White.copy(alpha = 0.32f),
-                                                Color.White.copy(alpha = 0.10f)
-                                            )
-                                        ),
-                                        RoundedCornerShape(24.dp)
-                                    )
-                                    .padding(18.dp)
-                            ) {
-                                // Top Row: Album Cover + Title/Artist + Heart & Notification Bell Icons
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(72.dp)
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(Color(0xFF0E1525))
-                                            .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(14.dp))
-                                            .clickable { showMusicPlayer = true }
-                                    ) {
-                                        if (usingExternal && mediaState.artwork != null) {
-                                            Image(
-                                                bitmap = mediaState.artwork!!.asImageBitmap(),
-                                                contentDescription = widgetTitle,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize()
-                                            )
-                                        } else {
-                                            AsyncImage(
-                                                model = "file:///android_asset/wallpapers/album_cover_nocturne.jpg",
-                                                contentDescription = widgetTitle,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize()
-                                            )
-                                        }
-                                    }
-
-                                    Column(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clickable { showMusicPlayer = true }
-                                    ) {
-                                        Text(
-                                            text = widgetTitle,
-                                            color = Color.White,
-                                            fontSize = 19.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Spacer(modifier = Modifier.height(2.dp))
-                                        Text(
-                                            text = widgetArtist,
-                                            color = Color(0xFFB6C2D9),
-                                            fontSize = 13.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        if (!mediaState.permissionGranted) {
-                                            TvIconButton(
-                                                icon = Icons.Rounded.NotificationsActive,
-                                                contentDescription = "Grant Notification Access for Music",
-                                                sizeDp = 32.dp,
-                                                iconSizeDp = 16.dp,
-                                                containerColor = Color(0x44F59E0B),
-                                                iconTint = Color(0xFFFDE68A)
-                                            ) {
-                                                mediaBridge.openNotificationAccessSettings()
-                                                    .onSuccess { hint -> homeToast = hint }
-                                                    .onFailure { err -> homeToast = err.message }
-                                            }
-                                        }
-                                        TvIconButton(
-                                            icon = if (musicLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                            contentDescription = "Like Song",
-                                            sizeDp = 32.dp,
-                                            iconSizeDp = 17.dp,
-                                            containerColor = Color.Transparent,
-                                            iconTint = if (musicLiked) Color(0xFFF43F5E) else Color(0xFFCBD5E1)
-                                        ) { musicLiked = !musicLiked }
-                                    }
-                                }
-
-                                // Middle Seek Bar with Glowing White Circular Thumb Knob + Timestamps (01:24 / 03:52)
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Box(
-                                        contentAlignment = Alignment.CenterStart,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(12.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(3.dp)
-                                                .clip(RoundedCornerShape(99.dp))
-                                                .background(Color.White.copy(alpha = 0.22f))
-                                        )
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth(progress)
-                                                .height(3.dp)
-                                                .clip(RoundedCornerShape(99.dp))
-                                                .background(Color.White)
-                                        )
-                                        Box(
-                                            modifier = Modifier.fillMaxWidth(progress.coerceAtLeast(0.03f))
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .align(Alignment.CenterEnd)
-                                                    .size(10.dp)
-                                                    .clip(CircleShape)
-                                                    .background(Color.White)
-                                            )
-                                        }
-                                    }
-                                    Row(
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text(
-                                            text = formatHomeMs(posMs),
-                                            color = Color(0xFFB6C2D9),
-                                            fontSize = 11.sp
-                                        )
-                                        Text(
-                                            text = formatHomeMs(durMs),
-                                            color = Color(0xFFB6C2D9),
-                                            fontSize = 11.sp
-                                        )
-                                    }
-                                }
-
-                                // Bottom 5-Icon Transport Row (Shuffle | Prev | White Circle Play/Pause | Next | Repeat) — Exact match to Photo 4
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceEvenly,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    TvIconButton(
-                                        icon = Icons.Rounded.Shuffle,
-                                        contentDescription = "Shuffle",
-                                        sizeDp = 34.dp,
-                                        iconSizeDp = 18.dp,
-                                        containerColor = Color.Transparent,
-                                        selected = musicShuffle
-                                    ) { musicShuffle = !musicShuffle }
-
-                                    TvIconButton(
-                                        icon = Icons.Rounded.SkipPrevious,
-                                        contentDescription = "Previous",
-                                        sizeDp = 38.dp,
-                                        iconSizeDp = 22.dp,
-                                        containerColor = Color.Transparent
-                                    ) {
-                                        if (usingExternal || localAudioState.tracks.isEmpty()) mediaBridge.skipPrevious()
-                                        else localAudioPlayer.skipPrevious()
-                                    }
-
-                                    // Solid White Glowing Circular Play/Pause Button (Photo 4)
-                                    TvIconButton(
-                                        icon = if (isPlayingNow) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                        contentDescription = if (isPlayingNow) "Pause" else "Play",
-                                        sizeDp = 48.dp,
-                                        iconSizeDp = 26.dp,
-                                        containerColor = Color.White,
-                                        focusedContainerColor = Color(0xFF7DD3FC),
-                                        iconTint = Color(0xFF090D16),
-                                        focusedIconTint = Color(0xFF090D16)
-                                    ) {
-                                        if (usingExternal || localAudioState.tracks.isEmpty()) mediaBridge.togglePlayPause()
-                                        else localAudioPlayer.togglePlayPause()
-                                    }
-
-                                    TvIconButton(
-                                        icon = Icons.Rounded.SkipNext,
-                                        contentDescription = "Next",
-                                        sizeDp = 38.dp,
-                                        iconSizeDp = 22.dp,
-                                        containerColor = Color.Transparent
-                                    ) {
-                                        if (usingExternal || localAudioState.tracks.isEmpty()) mediaBridge.skipNext()
-                                        else localAudioPlayer.skipNext()
-                                    }
-
-                                    TvIconButton(
-                                        icon = Icons.Rounded.Repeat,
-                                        contentDescription = "Repeat",
-                                        sizeDp = 34.dp,
-                                        iconSizeDp = 18.dp,
-                                        containerColor = Color.Transparent,
-                                        selected = musicRepeat
-                                    ) { musicRepeat = !musicRepeat }
-                                }
+                                .padding(top = 60.dp)
+                                .width(300.dp),
+                            onOpenPlayer = { showMusicPlayer = true },
+                            onGrantAccess = {
+                                mediaBridge.openNotificationAccessSettings()
+                                    .onSuccess { hint -> homeToast = hint }
+                                    .onFailure { err -> homeToast = err.message }
+                            },
+                            onPrevious = {
+                                if (resolveNowPlaying(mediaState, localAudioState)?.isLocal == true) localAudioPlayer.skipPrevious()
+                                else mediaBridge.skipPrevious()
+                            },
+                            onPlayPause = {
+                                if (resolveNowPlaying(mediaState, localAudioState)?.isLocal == true) localAudioPlayer.togglePlayPause()
+                                else mediaBridge.togglePlayPause()
+                            },
+                            onNext = {
+                                if (resolveNowPlaying(mediaState, localAudioState)?.isLocal == true) localAudioPlayer.skipNext()
+                                else mediaBridge.skipNext()
                             }
-
-                            // 2. "Up Next" Frosted-Glass Mini Card directly below Music Card (Exact match to Photo 4)
-                            var upNextFocused by remember { mutableStateOf(false) }
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(20.dp))
-                                    .background(
-                                        if (upNextFocused) Color(0xD91E293B) else Color(0xBF101624)
-                                    )
-                                    .border(
-                                        width = if (upNextFocused) 2.dp else 1.dp,
-                                        color = if (upNextFocused) Color.White else Color.White.copy(alpha = 0.18f),
-                                        shape = RoundedCornerShape(20.dp)
-                                    )
-                                    .onFocusChanged { upNextFocused = it.isFocused }
-                                    .focusable()
-                                    .clickable { showMusicPlayer = true }
-                                    .padding(horizontal = 16.dp, vertical = 12.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = "Up Next",
-                                        color = Color.White,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = "See All →",
-                                        color = Color(0xFFCBD5E1),
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                }
-
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    AsyncImage(
-                                        model = "file:///android_asset/wallpapers/wallpaper_ramayana_epic.jpg",
-                                        contentDescription = nextTrackTitle,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .size(width = 52.dp, height = 36.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = nextTrackTitle,
-                                            color = Color.White,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = nextTrackArtist,
-                                            color = Color(0xFFB6C2D9),
-                                            fontSize = 11.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    Icon(
-                                        imageVector = Icons.Rounded.PlayArrow,
-                                        contentDescription = "Play Up Next",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                }
-                            }
-                        }
+                        )
                     }
 
-                    // BOTTOM SECTION: 3D FROSTED GLASS APP DOCK + ALL APPS 9-DOTS TILE + [ ━━━ • • • ] SLIDER DOTS + "Press ▶ to play / pause"
                     Column(
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
@@ -921,96 +603,65 @@ fun LauncherRootScreen(
                             .filter { it.packageName !in activeProfile.hiddenPackages }
                             .ifEmpty { installedApps.filter { it.packageName !in activeProfile.hiddenPackages }.take(7) }
 
-                        // Single Horizontal Row of 3D Frosted-Glass Squircle App Tiles + "All Apps" 9-Dots Tile (Photo 4)
+                        val firstDockFocus = remember { FocusRequester() }
+                        LaunchedEffect(activeTab, showMusicPlayer, favorites.isNotEmpty()) {
+                            if (activeTab == TvTab.HOME && !showMusicPlayer) {
+                                delay(250L)
+                                runCatching { firstDockFocus.requestFocus() }
+                            }
+                        }
+
                         LazyRow(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             itemsIndexed(favorites, key = { _, a -> a.packageName }) { idx, app ->
-                                AppTileCard(
-                                    app = app,
-                                    appRepo = appRepo,
-                                    iconSizeDp = activeProfile.iconSizeDp,
-                                    showLabel = activeProfile.showAppLabels,
-                                    selectedOnlyLabels = false,
-                                    iconShapeStyle = activeProfile.iconShapeStyle,
-                                    tvOsGlossSheen = activeProfile.tvOsGlossSheen,
-                                    customPreset = activeProfile.customIconPresets[app.packageName],
-                                    accentColor = accentColor,
-                                    onFocused = { focusedFavIndex = idx },
-                                    onLongClick = { homeCustomizeApp = app }
-                                ) {
-                                    launchInstalledApp(app)
+                                Box(modifier = if (idx == 0) Modifier.focusRequester(firstDockFocus) else Modifier) {
+                                    AppTileCard(
+                                        app = app,
+                                        appRepo = appRepo,
+                                        iconSizeDp = activeProfile.iconSizeDp,
+                                        showLabel = activeProfile.showAppLabels,
+                                        selectedOnlyLabels = false,
+                                        iconShapeStyle = activeProfile.iconShapeStyle,
+                                        tvOsGlossSheen = activeProfile.tvOsGlossSheen,
+                                        customPreset = activeProfile.customIconPresets[app.packageName],
+                                        accentColor = accentColor,
+                                        onFocused = { focusedFavIndex = idx },
+                                        onLongClick = { homeCustomizeApp = app }
+                                    ) {
+                                        launchInstalledApp(app)
+                                    }
                                 }
                             }
 
-                            // Dedicated 8th Tile: 9-Dots "All Apps" Squircle Card at the right end of the dock (Photo 4)
                             item {
-                                AllAppsDockTile(
-                                    iconSizeDp = activeProfile.iconSizeDp,
-                                    onFocused = { focusedFavIndex = favorites.size }
-                                ) {
-                                    activeTab = TvTab.APPS
+                                Box(modifier = if (favorites.isEmpty()) Modifier.focusRequester(firstDockFocus) else Modifier) {
+                                    AllAppsDockTile(
+                                        iconSizeDp = activeProfile.iconSizeDp,
+                                        onFocused = { focusedFavIndex = favorites.size }
+                                    ) {
+                                        activeTab = TvTab.APPS
+                                    }
                                 }
                             }
                         }
 
-                        // Below the Dock: Center-Bottom [ ━━━ • • • ] Slider Dots + Bottom-Right "Press ▶ to play / pause" Capsule (Photo 4)
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 2.dp)
-                        ) {
-                            BottomPageSliderDots(
-                                activeIndex = 0,
-                                pageCount = 4,
-                                onSelectPage = { pageIdx ->
-                                    activeTab = when (pageIdx) {
-                                        1 -> TvTab.APPS
-                                        2 -> TvTab.WATCHLIST
-                                        3 -> TvTab.SETTINGS
-                                        else -> TvTab.HOME
-                                    }
-                                },
-                                modifier = Modifier.align(Alignment.Center)
-                            )
-
-                            // Bottom-Right "Press ▶ to play / pause" Pill (Photo 4)
-                            var playHintFocused by remember { mutableStateOf(false) }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier
-                                    .align(Alignment.CenterEnd)
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(if (playHintFocused) Color(0x44FFFFFF) else Color(0x880B0F19))
-                                    .border(
-                                        1.dp,
-                                        if (playHintFocused) Color.White else Color.White.copy(alpha = 0.16f),
-                                        RoundedCornerShape(999.dp)
-                                    )
-                                    .onFocusChanged { playHintFocused = it.isFocused }
-                                    .focusable()
-                                    .clickable {
-                                        if (mediaState.hasActiveSession || localAudioState.tracks.isEmpty()) {
-                                            mediaBridge.togglePlayPause()
-                                        } else {
-                                            localAudioPlayer.togglePlayPause()
-                                        }
-                                    }
-                                    .padding(horizontal = 16.dp, vertical = 6.dp)
-                            ) {
-                                Text("Press", color = Color(0xFFCBD5E1), fontSize = 11.sp)
-                                Icon(
-                                    imageVector = Icons.Rounded.PlayArrow,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text("to play / pause", color = Color(0xFFCBD5E1), fontSize = 11.sp)
-                            }
-                        }
+                        BottomPageSliderDots(
+                            activeIndex = 0,
+                            pageCount = 4,
+                            onSelectPage = { pageIdx ->
+                                activeTab = when (pageIdx) {
+                                    1 -> TvTab.APPS
+                                    2 -> TvTab.WATCHLIST
+                                    3 -> TvTab.SETTINGS
+                                    else -> TvTab.HOME
+                                }
+                            },
+                            modifier = Modifier.align(Alignment.CenterHorizontally)
+                        )
                     }
                 }
 
@@ -1084,9 +735,9 @@ fun LauncherRootScreen(
                                 installedApps = installedApps,
                                 appRepo = appRepo,
                                 accentColor = accentColor,
-                                nowPlayingTitle = if (mediaState.hasActiveSession && mediaState.title.isNotBlank()) mediaState.title else localAudioState.currentTrack?.title ?: "Satranga",
-                                nowPlayingArtist = if (mediaState.hasActiveSession && mediaState.artist.isNotBlank()) mediaState.artist else localAudioState.currentTrack?.artist ?: "Arijit Singh",
-                                activeWallpaperTitle = activeWallpaper?.title ?: "Shri Ram & Sita",
+                                nowPlayingTitle = resolveNowPlaying(mediaState, localAudioState)?.title.orEmpty(),
+                                nowPlayingArtist = resolveNowPlaying(mediaState, localAudioState)?.artist.orEmpty(),
+                                activeWallpaperTitle = activeWallpaper?.title.orEmpty(),
                                 mediaPermissionGranted = mediaState.permissionGranted,
                                 onOpenMusicPlayer = { showMusicPlayer = true },
                                 onCycleWallpaper = { rotateWallpaper(1) },
@@ -1575,10 +1226,3 @@ fun LauncherRootScreen(
 
 private fun format12HourTime(): String =
     SimpleDateFormat("h:mm a", Locale.US).format(Date())
-
-private fun formatHomeMs(ms: Long): String {
-    val totalSec = (ms / 1000L).coerceAtLeast(0L)
-    val min = totalSec / 60L
-    val sec = totalSec % 60L
-    return "${min.toString().padStart(2, '0')}:${sec.toString().padStart(2, '0')}"
-}

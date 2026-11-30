@@ -379,14 +379,28 @@ fun DynamicIslandClockPill(
                 .onFocusChanged { focused = it.isFocused }
                 .focusable()
                 .clickable(onClick = onClick)
-                .padding(horizontal = 22.dp, vertical = 10.dp)
+                .padding(horizontal = 18.dp, vertical = 8.dp)
         ) {
-            Text(
-                text = formattedTime,
-                color = Color.White,
-                fontSize = (22f * config.sizeScale).sp,
-                fontWeight = resolvedWeight
-            )
+            AnimatedContent(
+                targetState = formattedTime,
+                transitionSpec = {
+                    when (config.animationStyle) {
+                        "SLIDE" -> (slideInVertically { it / 2 } + fadeIn(tween(260))) togetherWith
+                            (slideOutVertically { -it / 2 } + fadeOut(tween(200)))
+                        "CRISP" -> fadeIn(tween(80)) togetherWith fadeOut(tween(60))
+                        else -> fadeIn(tween(320)) togetherWith fadeOut(tween(220))
+                    }
+                },
+                label = "glassPillClock"
+            ) { time ->
+                Text(
+                    text = time,
+                    color = Color.White,
+                    fontSize = (20f * config.sizeScale).sp,
+                    fontWeight = resolvedWeight,
+                    maxLines = 1
+                )
+            }
         }
     }
 }
@@ -724,47 +738,58 @@ fun AllAppsDockTile(
 }
 
 /**
- * Center-Bottom Page Slider Indicator (`[ ━━━  •  •  • ]`) from Photo 4.
- * Going down and sliding right/left switches cleanly between Home, All Apps, Watchlist, and Settings.
+ * Small section switcher (Home / All Apps / Watchlist / Settings). Unobtrusive text chips that
+ * stay reachable with the D-pad; the selected section is underlined, the focused one lit up.
  */
 @Composable
 fun BottomPageSliderDots(
     activeIndex: Int,
     pageCount: Int = 4,
     onSelectPage: (Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    labels: List<String> = listOf("Home", "All Apps", "Watchlist", "Settings")
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
         modifier = modifier
             .clip(RoundedCornerShape(999.dp))
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .background(Color(0x660B0F19))
+            .padding(horizontal = 6.dp, vertical = 4.dp)
     ) {
         for (i in 0 until pageCount) {
             val isSelected = i == activeIndex
-            var dotFocused by remember { mutableStateOf(false) }
-            val dotWidth by animateDpAsState(
-                targetValue = if (isSelected) 38.dp else 7.dp,
-                animationSpec = tween(220),
-                label = "sliderDotW"
-            )
-            Box(
+            var chipFocused by remember { mutableStateOf(false) }
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
-                    .width(dotWidth)
-                    .height(7.dp)
                     .clip(RoundedCornerShape(999.dp))
-                    .background(
-                        when {
-                            dotFocused -> Color(0xFF38BDF8)
-                            isSelected -> Color.White
-                            else -> Color.White.copy(alpha = 0.30f)
-                        }
-                    )
-                    .onFocusChanged { dotFocused = it.isFocused }
+                    .background(if (chipFocused) Color.White else Color.Transparent)
+                    .onFocusChanged { chipFocused = it.isFocused }
                     .focusable()
                     .clickable { onSelectPage(i) }
-            )
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = labels.getOrElse(i) { "${i + 1}" },
+                    color = when {
+                        chipFocused -> Color(0xFF090D16)
+                        isSelected -> Color.White
+                        else -> Color.White.copy(alpha = 0.55f)
+                    },
+                    fontSize = 11.sp,
+                    fontWeight = if (isSelected || chipFocused) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1
+                )
+                Box(
+                    modifier = Modifier
+                        .padding(top = 2.dp)
+                        .width(if (isSelected) 16.dp else 0.dp)
+                        .height(2.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (chipFocused) Color(0xFF090D16) else Color.White)
+                )
+            }
         }
     }
 }

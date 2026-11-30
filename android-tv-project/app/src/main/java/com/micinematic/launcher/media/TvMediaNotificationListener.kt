@@ -100,7 +100,7 @@ class TvMediaNotificationListener : NotificationListenerService() {
 
         return NotificationMediaPayload(
             packageName = sbn.packageName,
-            title = title.ifBlank { "Playing Media" },
+            title = title,
             artist = artist,
             album = album,
             artwork = largeBitmap,

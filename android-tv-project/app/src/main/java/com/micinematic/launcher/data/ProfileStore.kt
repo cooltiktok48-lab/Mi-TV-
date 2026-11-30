@@ -91,11 +91,11 @@ fun defaultBundledWallpapers(): List<LocalWallpaperEntry> = listOf(
 @Serializable
 data class DynamicClockConfig(
     val visible: Boolean = true,
-    val style: String = "IPHONE_DEPTH", // IPHONE_DEPTH (Behind subject lock-screen clock) or GLASS_PILL
+    val style: String = "GLASS_PILL", // GLASS_PILL (compact frosted 12-hour pill) or IPHONE_DEPTH (large clock behind the subject)
     val sizeScale: Float = 1.0f,
-    val anchor: String = "AUTO", // AUTO (automatically detects where main subject stands and sits behind them)
+    val anchor: String = "TOP_RIGHT", // TOP_RIGHT (in the top bar), AUTO (subject-aware), DEPTH_CENTER, TOP_LEFT, MIDDLE_RIGHT
     val glassAlpha: Float = 0.52f,
-    val borderAlpha: Float = 0.0f,
+    val borderAlpha: Float = 0.22f,
     val cornerRadiusDp: Float = 28f,
     val glowAlpha: Float = 0.32f,
     val fontWeightStyle: String = "BOLD", // ULTRA_THIN, LIGHT, MEDIUM, BOLD (iPhone lock screen look)
@@ -167,7 +167,9 @@ data class LauncherProfileConfig(
 data class PersistedLauncherState(
     val activeProfileId: String = "default",
     val profiles: List<LauncherProfileConfig> = listOf(LauncherProfileConfig()),
-    val wallpapers: List<LocalWallpaperEntry> = defaultBundledWallpapers()
+    val wallpapers: List<LocalWallpaperEntry> = defaultBundledWallpapers(),
+    /** Bumped when a release changes Home defaults that older saved settings should pick up once. */
+    val homeLayoutRevision: Int = 0
 ) {
     fun activeProfile(): LauncherProfileConfig =
         profiles.firstOrNull { it.id == activeProfileId } ?: profiles.first()
@@ -184,7 +186,31 @@ class ProfileStore(private val context: Context) {
         val defaults = defaultBundledWallpapers()
         val existingIds = loaded.wallpapers.map { it.id }.toSet()
         val mergedWallpapers = defaults.filter { it.id !in existingIds } + loaded.wallpapers
-        loaded.copy(wallpapers = mergedWallpapers.ifEmpty { defaults })
+        migrateHomeLayout(loaded).copy(wallpapers = mergedWallpapers.ifEmpty { defaults })
+    }
+
+    /**
+     * Revision 1 (Phase 1 Home): the clock becomes the compact frosted pill in the top-right
+     * corner, matching the Home mockup. Applied once; later user choices are kept.
+     */
+    private fun migrateHomeLayout(state: PersistedLauncherState): PersistedLauncherState {
+        if (state.homeLayoutRevision >= CURRENT_HOME_LAYOUT_REVISION) return state
+        return state.copy(
+            homeLayoutRevision = CURRENT_HOME_LAYOUT_REVISION,
+            profiles = state.profiles.map { profile ->
+                profile.copy(
+                    clock = profile.clock.copy(
+                        style = "GLASS_PILL",
+                        anchor = "TOP_RIGHT",
+                        borderAlpha = profile.clock.borderAlpha.coerceAtLeast(0.22f)
+                    )
+                )
+            }
+        )
+    }
+
+    private companion object {
+        const val CURRENT_HOME_LAYOUT_REVISION = 1
     }
 
     suspend fun readSnapshot(): PersistedLauncherState = stateFlow.first()

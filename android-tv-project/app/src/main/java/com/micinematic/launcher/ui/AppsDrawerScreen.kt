@@ -112,9 +112,9 @@ fun AppsDrawerScreen(
     installedApps: List<InstalledTvApp>,
     appRepo: AppDiscoveryRepository,
     accentColor: Color,
-    nowPlayingTitle: String = "Satranga",
-    nowPlayingArtist: String = "Arijit Singh",
-    activeWallpaperTitle: String = "Shri Ram & Sita",
+    nowPlayingTitle: String = "",
+    nowPlayingArtist: String = "",
+    activeWallpaperTitle: String = "",
     mediaPermissionGranted: Boolean = false,
     onOpenMusicPlayer: () -> Unit = {},
     onCycleWallpaper: () -> Unit = {},
@@ -190,8 +190,12 @@ fun AppsDrawerScreen(
             ) {
                 TvDrawerWidgetCard(
                     icon = Icons.Rounded.MusicNote,
-                    title = nowPlayingTitle.ifBlank { "Music Player" },
-                    subtitle = "$nowPlayingArtist · Open Golden Player",
+                    title = nowPlayingTitle.ifBlank { "Nothing playing" },
+                    subtitle = when {
+                        nowPlayingTitle.isBlank() -> "Open music player"
+                        nowPlayingArtist.isBlank() -> "Open music player"
+                        else -> "$nowPlayingArtist · Open player"
+                    },
                     tint = Color(0xFFF5B841),
                     modifier = Modifier.weight(1f),
                     onClick = onOpenMusicPlayer
