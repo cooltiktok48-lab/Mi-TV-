@@ -88,12 +88,17 @@ object WallpaperImages {
         return boxBlur(scaled, radius, 3)
     }
 
-    private fun openStream(context: Context, uri: String): InputStream? = when {
-        uri.startsWith("file:///android_asset/") ->
-            context.assets.open(uri.removePrefix("file:///android_asset/"))
-        uri.startsWith("file://") -> File(Uri.parse(uri).path ?: return null).inputStream()
-        uri.startsWith("/") -> File(uri).inputStream()
-        else -> context.contentResolver.openInputStream(Uri.parse(uri))
+    private fun openStream(context: Context, uri: String): InputStream? {
+        return when {
+            uri.startsWith("file:///android_asset/") ->
+                context.assets.open(uri.removePrefix("file:///android_asset/"))
+            uri.startsWith("file://") -> {
+                val path = Uri.parse(uri).path ?: return null
+                File(path).inputStream()
+            }
+            uri.startsWith("/") -> File(uri).inputStream()
+            else -> context.contentResolver.openInputStream(Uri.parse(uri))
+        }
     }
 
     /**
