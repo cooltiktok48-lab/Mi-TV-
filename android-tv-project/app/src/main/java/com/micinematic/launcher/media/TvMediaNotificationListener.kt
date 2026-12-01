@@ -42,6 +42,11 @@ class TvMediaNotificationListener : NotificationListenerService() {
         _isConnected.value = false
         _latestMediaNotification.value = null
         onListenerEventCallback?.invoke()
+        // If Android unbinds us (e.g. memory pressure) while access is still allowed, ask to be
+        // bound again so the switch in Settings and the music info stay ON.
+        runCatching {
+            NotificationListenerService.requestRebind(android.content.ComponentName(this, TvMediaNotificationListener::class.java))
+        }
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {

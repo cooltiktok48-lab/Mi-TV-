@@ -1,6 +1,10 @@
 package com.micinematic.launcher.media
 
+import android.app.ActivityManager
 import android.content.ComponentName
+import android.content.pm.PackageManager
+import android.service.notification.NotificationListenerService
+import androidx.core.app.NotificationManagerCompat
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -39,11 +43,14 @@ data class ActiveMediaSnapshot(
     /** SystemClock.elapsedRealtime() at which positionMs was reported by the app. */
     val positionUpdatedAtElapsedMs: Long = 0L,
     val playbackSpeed: Float = 1f,
-    /** Next item from the session's own queue, only when the app exposes one. */
-    val upNextTitle: String = "",
-    val upNextSubtitle: String = "",
-    val upNextArtwork: Bitmap? = null,
-    val statusExplanation: String = ""
+    val statusExplanation: String = "",
+    /**
+     * Android 9/10 never grants Notification Access on TVs marked "low RAM" (the Settings switch
+     * flips back to OFF). Then the launcher can only tell THAT music is playing, not what.
+     */
+    val accessBlockedByLowRam: Boolean = false,
+    /** AudioManager.isMusicActive: true when any app is playing audio. Needs no permission. */
+    val systemMusicActive: Boolean = false
 ) {
     /** Current position, advanced by elapsed time while playing. */
     fun livePositionMs(nowElapsedMs: Long = SystemClock.elapsedRealtime()): Long {
@@ -86,14 +93,53 @@ class TvMediaSessionBridge(private val context: Context) {
         }
     }
 
+    /**
+     * True when the user allowed Notification Access for this exact app. Checked the same way
+     * Android Settings does (enabled_notification_listeners), plus the live bound state.
+     */
     fun isNotificationListenerEnabled(): Boolean {
         if (TvMediaNotificationListener.isConnected.value) return true
-        val flat = Settings.Secure.getString(
-            context.contentResolver,
-            "enabled_notification_listeners"
-        ) ?: return false
-        return flat.contains(componentName.flattenToString()) ||
-            flat.contains(context.packageName)
+        val pkgs = runCatching { NotificationManagerCompat.getEnabledListenerPackages(context) }
+            .getOrDefault(emptySet())
+        if (context.packageName in pkgs) return true
+        val flat = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners")
+            ?: return false
+        return flat.split(":").any { entry ->
+            ComponentName.unflattenFromString(entry)?.let { it == componentName } == true
+        }
+    }
+
+    /** Android 9/10 ignores Notification Access on low-RAM devices (AOSP NotificationManagerService). */
+    fun isLowRamBlocked(): Boolean {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        return Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q && am.isLowRamDevice
+    }
+
+    /** Older builds used another package id; two "MI CINEMATIC LAUNCHER" entries confuse Settings. */
+    fun olderCopyInstalled(): String? = listOf("com.micinematic.launcher", "com.micinematic.launcher.debug")
+        .firstOrNull { pkg ->
+            pkg != context.packageName &&
+                runCatching { context.packageManager.getPackageInfo(pkg, 0) }.isSuccess
+        }
+
+    /**
+     * Called on every resume: makes sure the listener component is enabled and, when access is
+     * allowed but Android has not bound the service yet, asks Android to bind it again.
+     */
+    fun ensureListenerBound() {
+        runCatching {
+            val pm = context.packageManager
+            if (pm.getComponentEnabledSetting(componentName) == PackageManager.COMPONENT_ENABLED_STATE_DISABLED) {
+                pm.setComponentEnabledSetting(
+                    componentName,
+                    PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
+                    PackageManager.DONT_KILL_APP
+                )
+            }
+        }
+        if (isNotificationListenerEnabled() && !TvMediaNotificationListener.isConnected.value) {
+            runCatching { NotificationListenerService.requestRebind(componentName) }
+        }
     }
 
     /**
@@ -139,6 +185,7 @@ class TvMediaSessionBridge(private val context: Context) {
     }
 
     fun startObserving() {
+        ensureListenerBound()
         refreshFromSystemAndNotifications()
     }
 
@@ -152,10 +199,18 @@ class TvMediaSessionBridge(private val context: Context) {
             // so report nothing rather than guessing what is playing.
             activeController?.unregisterCallback(controllerCallback)
             activeController = null
+            val lowRam = isLowRamBlocked()
             _snapshot.value = ActiveMediaSnapshot(
                 permissionGranted = false,
                 hasActiveSession = false,
-                statusExplanation = "Allow Notification Access so the launcher can show the song playing in YouTube Music, Spotify or another music app."
+                accessBlockedByLowRam = lowRam,
+                systemMusicActive = audioManager.isMusicActive,
+                isPlaying = audioManager.isMusicActive,
+                statusExplanation = if (lowRam) {
+                    "This TV is set up by its maker as a low-memory device, and Android 9/10 never keeps Notification Access on for any app on such TVs. That's why the switch turns back OFF. Play/pause/next still work, but song names can't be read."
+                } else {
+                    "Allow Notification Access so the launcher can show the song playing in YouTube Music, Spotify or another music app."
+                }
             )
             return
         }
@@ -274,7 +329,6 @@ class TvMediaSessionBridge(private val context: Context) {
             return
         }
 
-        val upNext = nextQueueItem(controller, state)
         val appName = appLabel(controller.packageName)
 
         _snapshot.value = ActiveMediaSnapshot(
@@ -293,25 +347,9 @@ class TvMediaSessionBridge(private val context: Context) {
             canSeek = (actions and PlaybackState.ACTION_SEEK_TO) != 0L,
             positionUpdatedAtElapsedMs = state?.lastPositionUpdateTime ?: 0L,
             playbackSpeed = state?.playbackSpeed?.takeIf { it > 0f } ?: 1f,
-            upNextTitle = upNext?.first.orEmpty(),
-            upNextSubtitle = upNext?.second.orEmpty(),
-            upNextArtwork = upNext?.third,
-            statusExplanation = ""
+            statusExplanation = "",
+            systemMusicActive = audioManager.isMusicActive
         )
-    }
-
-    private fun nextQueueItem(controller: MediaController, state: PlaybackState?): Triple<String, String, Bitmap?>? {
-        val queue = runCatching { controller.queue }.getOrNull().orEmpty()
-        if (queue.isEmpty()) return null
-        val activeId = state?.activeQueueItemId ?: return null
-        if (activeId == MediaSession.QueueItem.UNKNOWN_ID.toLong()) return null
-        val idx = queue.indexOfFirst { it.queueId == activeId }
-        if (idx < 0) return null
-        val next = queue.getOrNull(idx + 1) ?: return null
-        val d = next.description
-        val title = d.title?.toString().orEmpty()
-        if (title.isBlank()) return null
-        return Triple(title, d.subtitle?.toString().orEmpty(), d.iconBitmap)
     }
 
     private fun appLabel(pkg: String?): String {
@@ -337,8 +375,8 @@ class TvMediaSessionBridge(private val context: Context) {
         if (c != null) {
             if (c.playbackState?.state == PlaybackState.STATE_PLAYING) c.transportControls.pause()
             else c.transportControls.play()
-        } else if (_snapshot.value.hasActiveSession) {
-            // Notification-only session without a controllable token.
+        } else {
+            // No controllable session (or no access): the system media key needs no permission.
             sendSystemMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
             refreshFromSystemAndNotifications()
         }
@@ -347,13 +385,13 @@ class TvMediaSessionBridge(private val context: Context) {
     fun skipNext() {
         val c = activeController
         if (c != null) c.transportControls.skipToNext()
-        else if (_snapshot.value.hasActiveSession) sendSystemMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
+        else sendSystemMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
     }
 
     fun skipPrevious() {
         val c = activeController
         if (c != null) c.transportControls.skipToPrevious()
-        else if (_snapshot.value.hasActiveSession) sendSystemMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+        else sendSystemMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
     }
 
     fun seekTo(positionMs: Long) {
