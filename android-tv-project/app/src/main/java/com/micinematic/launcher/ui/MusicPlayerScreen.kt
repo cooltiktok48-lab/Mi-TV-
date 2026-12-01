@@ -125,13 +125,19 @@ fun MusicPlayerScreen(
         // Backdrop: the track's own artwork, heavily blurred, when the app provides one.
         val art = nowPlaying?.artwork
         if (art != null) {
-            val img = remember(art) { art.asImageBitmap() }
+            // Pre-blurred once (Android 9/10 has no live blur), so it never flickers.
+            val img = remember(art) {
+                com.micinematic.launcher.data.WallpaperImages.blurSmall(art, 96, 54, 3).asImageBitmap()
+            }
             Image(
                 bitmap = img,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize().blur(48.dp)
+                filterQuality = androidx.compose.ui.graphics.FilterQuality.Low,
+                modifier = Modifier.fillMaxSize()
             )
+        } else {
+            BlurredWallpaperLayer()
         }
         Box(
             modifier = Modifier
@@ -176,7 +182,11 @@ fun MusicPlayerScreen(
                     modifier = Modifier.size(48.dp)
                 )
                 Text(
-                    text = if (mediaState.permissionGranted) "Nothing is playing" else "Allow Notification Access",
+                    text = when {
+                        mediaState.permissionGranted -> "Nothing is playing"
+                        mediaState.accessBlockedByLowRam -> if (mediaState.systemMusicActive) "Music is playing" else "Song details aren't available on this TV"
+                        else -> "Allow Notification Access"
+                    },
                     color = Color.White,
                     fontSize = 24.sp,
                     fontWeight = FontWeight.Bold
@@ -184,6 +194,8 @@ fun MusicPlayerScreen(
                 Text(
                     text = if (mediaState.permissionGranted) {
                         "Start a song in YouTube Music, Spotify or another music app and it will appear here with its artwork and controls."
+                    } else if (mediaState.accessBlockedByLowRam) {
+                        mediaState.statusExplanation
                     } else {
                         "Android only lets a launcher see the song playing in another app after you allow Notification Access for MI CINEMATIC LAUNCHER. Nothing else is read or stored."
                     },
@@ -193,7 +205,25 @@ fun MusicPlayerScreen(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (!mediaState.permissionGranted) {
+                    if (!mediaState.permissionGranted && mediaState.accessBlockedByLowRam) {
+                        TvGlassButton(
+                            label = "Previous",
+                            accentColor = accentColor,
+                            onClick = { mediaBridge.skipPrevious() }
+                        )
+                        TvGlassButton(
+                            label = "Play / Pause",
+                            selected = true,
+                            accentColor = accentColor,
+                            modifier = Modifier.focusRequester(primaryFocus),
+                            onClick = { mediaBridge.togglePlayPause() }
+                        )
+                        TvGlassButton(
+                            label = "Next",
+                            accentColor = accentColor,
+                            onClick = { mediaBridge.skipNext() }
+                        )
+                    } else if (!mediaState.permissionGranted) {
                         TvGlassButton(
                             label = "Open Notification Access",
                             selected = true,
@@ -229,64 +259,46 @@ fun MusicPlayerScreen(
                 }
             }
         } else {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(40.dp),
+            // Album art on top, song title and artist BELOW it (as requested).
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(start = 64.dp, end = 64.dp, bottom = 150.dp)
+                    .align(Alignment.TopCenter)
+                    .padding(top = 36.dp)
+                    .widthIn(max = 560.dp)
             ) {
-                TrackArtwork(artwork = nowPlaying.artwork, size = 220.dp, corner = 22.dp)
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.widthIn(max = 440.dp)
-                ) {
-                    if (nowPlaying.sourceLabel.isNotBlank()) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(Color(0x33FFFFFF))
-                                .padding(horizontal = 10.dp, vertical = 3.dp)
-                        ) {
-                            Text(nowPlaying.sourceLabel, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
+                TrackArtwork(artwork = nowPlaying.artwork, size = 230.dp, corner = 24.dp)
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = nowPlaying.title,
+                    color = Color.White,
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
+                )
+                val sub = listOf(nowPlaying.artist, nowPlaying.album).filter { it.isNotBlank() }.joinToString(" · ")
+                if (sub.isNotBlank()) {
                     Text(
-                        text = nowPlaying.title,
-                        color = Color.White,
-                        fontSize = 28.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                        text = sub,
+                        color = Color(0xFFCBD5E1),
+                        fontSize = 15.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
                     )
-                    val sub = listOf(nowPlaying.artist, nowPlaying.album).filter { it.isNotBlank() }.joinToString(" · ")
-                    if (sub.isNotBlank()) {
-                        Text(
-                            text = sub,
-                            color = Color(0xFFCBD5E1),
-                            fontSize = 14.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Text(
-                        text = if (nowPlaying.isPlaying) "Playing" else "Paused",
-                        color = if (nowPlaying.isPlaying) Color(0xFF4ADE80) else Color(0xFFFDE68A),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    if (nowPlaying.upNextTitle.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "Up next: " + listOf(nowPlaying.upNextTitle, nowPlaying.upNextSubtitle)
-                                .filter { it.isNotBlank() }.joinToString(" · "),
-                            color = Color(0xB3CBD5E1),
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
                 }
+                Text(
+                    text = listOf(
+                        if (nowPlaying.isPlaying) "Playing" else "Paused",
+                        nowPlaying.sourceLabel
+                    ).filter { it.isNotBlank() }.joinToString(" · "),
+                    color = if (nowPlaying.isPlaying) Color(0xFF4ADE80) else Color(0xFFFDE68A),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
 
             Column(
@@ -295,7 +307,7 @@ fun MusicPlayerScreen(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .padding(horizontal = 120.dp, vertical = 28.dp)
+                    .padding(horizontal = 120.dp, vertical = 22.dp)
             ) {
                 if (showLocalLibrary && localAudioState.tracks.isNotEmpty()) {
                     LocalTrackStrip(localAudioState, localAudioPlayer, accentColor)

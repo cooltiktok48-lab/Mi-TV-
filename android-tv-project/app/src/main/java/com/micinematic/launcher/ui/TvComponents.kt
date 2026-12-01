@@ -436,7 +436,7 @@ fun resolveTvOsPresetColors(presetKey: String, autoBrandHex: Long): Pair<Color, 
  * - Clean single-line app label inside the lower portion of the card
  * - Bright glowing cyan/white neon focus border & halo on D-pad selection (like the YouTube tile in Photo 4)
  */
-@OptIn(ExperimentalFoundationApi::class)
+@Suppress("UNUSED_PARAMETER")
 @Composable
 fun AppTileCard(
     app: InstalledTvApp,
@@ -454,198 +454,16 @@ fun AppTileCard(
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
-    var focused by remember { mutableStateOf(false) }
-    val activeFocus = focused || isExternallyFocused
-
-    val scale by animateFloatAsState(
-        targetValue = if (activeFocus) 1.08f else 1f,
-        animationSpec = tween(170),
-        label = "tileScale"
+    // Phase 2: every app tile uses the same iPhone-style squircle icon (icon packs included).
+    IosAppIcon(
+        app = app,
+        size = iconSizeDp.dp,
+        labelMode = if (!showLabel) "NEVER" else if (selectedOnlyLabels) "FOCUSED" else "ALWAYS",
+        showUnderline = false,
+        onFocused = onFocused,
+        onLongClick = onLongClick,
+        onClick = onClick
     )
-    val liftY by animateFloatAsState(
-        targetValue = if (activeFocus) -5f else 0f,
-        animationSpec = tween(170),
-        label = "tileLift"
-    )
-
-    val iconBitmap = remember(app.packageName, app.iconDrawable) {
-        app.iconDrawable?.let { runCatching { appRepo.drawableToBitmap(it).asImageBitmap() }.getOrNull() }
-    }
-    val bannerBitmap = remember(app.packageName, app.bannerDrawable) {
-        app.bannerDrawable?.let { runCatching { appRepo.drawableToBitmap(it).asImageBitmap() }.getOrNull() }
-    }
-
-    val presetStr = customPreset.orEmpty()
-    val fitMode = presetStr.substringAfter(":", "AUTO")
-    val (brandGlow, darkBase) = remember(presetStr, app.dominantColorHex) {
-        resolveTvOsPresetColors(presetStr, app.dominantColorHex)
-    }
-
-    val tileWidth: Dp = (iconSizeDp * 1.48f).dp
-    val tileHeight: Dp = (iconSizeDp * 1.24f).dp
-    val cornerRadius = 22.dp
-    val neonFocusColor = Color(0xFF7DD3FC) // Glowing icy cyan-white neon focus rim from Photo 4
-
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .width(tileWidth)
-            .height(tileHeight)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                translationY = liftY
-            }
-            .then(
-                if (activeFocus) {
-                    Modifier.shadow(
-                        elevation = 22.dp,
-                        shape = RoundedCornerShape(cornerRadius),
-                        ambientColor = neonFocusColor,
-                        spotColor = neonFocusColor
-                    )
-                } else Modifier
-            )
-            .clip(RoundedCornerShape(cornerRadius))
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(
-                        brandGlow.copy(alpha = if (activeFocus) 0.58f else 0.40f),
-                        darkBase.copy(alpha = 0.88f),
-                        Color(0xE6080C15)
-                    )
-                )
-            )
-            .border(
-                width = if (activeFocus) 2.5.dp else 1.2.dp,
-                brush = if (activeFocus) {
-                    Brush.linearGradient(
-                        colors = listOf(
-                            Color.White,
-                            neonFocusColor,
-                            Color.White
-                        )
-                    )
-                } else {
-                    // Photo 3 3D Frosted Acrylic Specular Bevel Rim
-                    Brush.linearGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = 0.42f),
-                            Color.White.copy(alpha = 0.10f),
-                            Color.White.copy(alpha = 0.24f)
-                        )
-                    )
-                },
-                shape = RoundedCornerShape(cornerRadius)
-            )
-            .onFocusChanged {
-                focused = it.isFocused
-                if (it.isFocused) onFocused()
-            }
-            .focusable()
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = onLongClick
-            )
-    ) {
-        // Photo 3 Diagonal Frosted Glass Acrylic Sheen
-        if (tvOsGlossSheen) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = if (activeFocus) 0.22f else 0.14f),
-                                Color.Transparent,
-                                Color.Black.copy(alpha = 0.25f)
-                            )
-                        )
-                    )
-            )
-        }
-
-        val hasCustomFile = app.customIconFilePath != null && File(app.customIconFilePath).exists()
-        if (hasCustomFile && fitMode == "COVER") {
-            AsyncImage(
-                model = File(app.customIconFilePath!!),
-                contentDescription = app.displayLabel,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-        } else if (fitMode == "COVER" && bannerBitmap != null) {
-            Image(
-                bitmap = bannerBitmap,
-                contentDescription = app.displayLabel,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-        } else {
-            // Centered 3D Emblem + Inside-Bottom Clean Label (Exact match to Photo 4 dock tiles)
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 8.dp, vertical = 8.dp)
-            ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size((iconSizeDp * 0.62f).dp)
-                        .clip(RoundedCornerShape(14.dp))
-                ) {
-                    when {
-                        hasCustomFile -> {
-                            AsyncImage(
-                                model = File(app.customIconFilePath!!),
-                                contentDescription = app.displayLabel,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                        fitMode == "MONOGRAM" -> {
-                            Text(
-                                text = app.displayLabel.take(2).uppercase(),
-                                color = Color.White,
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                        }
-                        iconBitmap != null -> {
-                            Image(
-                                bitmap = iconBitmap,
-                                contentDescription = app.displayLabel,
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                        else -> {
-                            Text(
-                                text = app.displayLabel.take(2).uppercase(),
-                                color = Color.White,
-                                fontSize = 20.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
-
-                if (showLabel && (!selectedOnlyLabels || activeFocus)) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = app.displayLabel,
-                        color = if (activeFocus) Color.White else Color(0xFFE2E8F0),
-                        fontSize = 12.sp,
-                        fontWeight = if (activeFocus) FontWeight.SemiBold else FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center
-                    )
-                }
-            }
-        }
-    }
 }
 
 /**
@@ -821,6 +639,7 @@ fun TvAppCustomizationDialog(
     onToggleFolder: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    androidx.activity.compose.BackHandler(onBack = onDismiss)
     val activeTheme = currentPreset?.substringBefore(":", "AUTO") ?: "AUTO"
     val activeFit = currentPreset?.substringAfter(":", "AUTO") ?: "AUTO"
 
@@ -885,7 +704,7 @@ fun TvAppCustomizationDialog(
                     )
                     Column {
                         Text(
-                            text = "3D Glass Icon Studio · ${app.displayLabel}",
+                            text = "App options · ${app.displayLabel}",
                             color = Color.White,
                             fontSize = 20.sp,
                             fontWeight = FontWeight.Bold
@@ -898,12 +717,12 @@ fun TvAppCustomizationDialog(
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TvGlassButton("Launch App", selected = true, accentColor = accentColor, onClick = onLaunchApp)
+                    TvGlassButton("Open", selected = true, accentColor = accentColor, onClick = onLaunchApp)
                     TvGlassButton("Done", accentColor = accentColor, onClick = onDismiss)
                 }
             }
 
-            Text("1. Custom Icon Image (Local TV Storage / USB or System Picker):", color = Color(0xCCFFFFFF), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Text("1. Custom icon image (from TV storage / USB). Icon packs are in Settings > Icon Packs.", color = Color(0xCCFFFFFF), fontSize = 13.sp, fontWeight = FontWeight.Medium)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 TvGlassButton("Browse TV Gallery Image", selected = true, accentColor = accentColor, onClick = onPickLocalCustomIcon)
                 TvGlassButton("System File Picker", accentColor = accentColor, onClick = onOpenSystemIconPicker)
@@ -912,34 +731,7 @@ fun TvAppCustomizationDialog(
                 }
             }
 
-            Text("2. 3D Frosted Glass Glow Theme:", color = Color(0xCCFFFFFF), fontSize = 13.sp, fontWeight = FontWeight.Medium)
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(themes, key = { it.first }) { (themeCode, label) ->
-                    val (swatchColor, _) = resolveTvOsPresetColors("$themeCode:$activeFit", app.dominantColorHex)
-                    TvGlassButton(
-                        label = label,
-                        selected = activeTheme == themeCode,
-                        accentColor = swatchColor
-                    ) {
-                        onSelectIconPreset("$themeCode:$activeFit")
-                    }
-                }
-            }
-
-            Text("3. Icon Layout Mode:", color = Color(0xCCFFFFFF), fontSize = 13.sp, fontWeight = FontWeight.Medium)
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(fitModes, key = { it.first }) { (fitCode, label) ->
-                    TvGlassButton(
-                        label = label,
-                        selected = activeFit == fitCode,
-                        accentColor = accentColor
-                    ) {
-                        onSelectIconPreset("$activeTheme:$fitCode")
-                    }
-                }
-            }
-
-            Text("4. Home Dock, Label & Visibility:", color = Color(0xCCFFFFFF), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Text("2. Home Dock, Label & Visibility:", color = Color(0xCCFFFFFF), fontSize = 13.sp, fontWeight = FontWeight.Medium)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 TvGlassButton(
                     label = if (isFavorite) "★ Unpin Favorite" else "☆ Pin to Home Dock",
@@ -961,7 +753,7 @@ fun TvAppCustomizationDialog(
             }
 
             if (folders.isNotEmpty()) {
-                Text("5. Assign to App Folders:", color = Color(0xCCFFFFFF), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Text("3. Assign to App Folders:", color = Color(0xCCFFFFFF), fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(folders, key = { it.id }) { folder ->
                         val inFolder = app.packageName in folder.packages
@@ -988,6 +780,7 @@ fun TvOnScreenKeyboardDialog(
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit
 ) {
+    androidx.activity.compose.BackHandler(onBack = onDismiss)
     var text by remember { mutableStateOf(initialValue) }
     val keys = remember {
         listOf(
@@ -1080,6 +873,7 @@ fun LocalImagePickerDialog(
     onSelectImage: (DeviceImageItem) -> Unit,
     onDismiss: () -> Unit
 ) {
+    androidx.activity.compose.BackHandler(onBack = onDismiss)
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier

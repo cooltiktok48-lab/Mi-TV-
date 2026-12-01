@@ -25,6 +25,7 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var profileStore: ProfileStore
     private lateinit var appRepo: AppDiscoveryRepository
+    private lateinit var iconRepo: IconRepository
     private lateinit var wallpaperRepo: WallpaperRepository
     private lateinit var mediaScanner: LocalMediaScanner
     private lateinit var mediaBridge: TvMediaSessionBridge
@@ -35,6 +36,7 @@ class MainActivity : ComponentActivity() {
     private val lastInteractionMs = mutableLongStateOf(System.currentTimeMillis())
     private val screensaverActive = mutableStateOf(false)
     private val appRefreshTick = mutableIntStateOf(0)
+    private val resumeTick = mutableIntStateOf(0)
     private val mediaPermissionTick = mutableIntStateOf(0)
 
     private val voiceListening = mutableStateOf(false)
@@ -91,6 +93,7 @@ class MainActivity : ComponentActivity() {
             val pkg = pendingIconPackage ?: return@registerForActivityResult
             if (uri != null) {
                 appRepo.saveCustomIconFromUri(pkg, uri)
+                iconRepo.clearMemory()
                 appRefreshTick.intValue++
             }
             pendingIconPackage = null
@@ -100,6 +103,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         profileStore = ProfileStore(this)
         appRepo = AppDiscoveryRepository(this)
+        iconRepo = IconRepository(applicationContext)
         wallpaperRepo = WallpaperRepository(this)
         mediaScanner = LocalMediaScanner(this)
         mediaBridge = TvMediaSessionBridge(this)
@@ -144,14 +148,17 @@ class MainActivity : ComponentActivity() {
             LauncherRootScreen(
                 profileStore = profileStore,
                 appRepo = appRepo,
+                iconRepo = iconRepo,
                 wallpaperRepo = wallpaperRepo,
                 mediaScanner = mediaScanner,
                 mediaBridge = mediaBridge,
                 localAudioPlayer = localAudioPlayer,
                 quickSettings = quickSettings,
+                versionName = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "",
                 lastInteractionMs = lastInteractionMs.longValue,
                 screensaverActive = screensaverActive.value,
                 appRefreshTick = appRefreshTick.intValue,
+                resumeTick = resumeTick.intValue,
                 mediaPermissionTick = mediaPermissionTick.intValue,
                 voiceListening = voiceListening.value,
                 voicePartial = voicePartial.value,
@@ -215,7 +222,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Re-checks Notification Access (and asks Android to re-bind the listener) every time
+        // the user comes back, e.g. from the Notification Access screen.
         mediaBridge.startObserving()
+        resumeTick.intValue++
         appRefreshTick.intValue++
         lastInteractionMs.longValue = System.currentTimeMillis()
     }
