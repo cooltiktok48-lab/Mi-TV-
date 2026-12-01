@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit
 
 @Serializable
 enum class WallpaperCollection {
-    CINEMA, FAMILY, FESTIVAL, MUSIC, CUSTOM
+    CINEMA, FAMILY, FESTIVAL, MUSIC, CUSTOM, EMOJI
 }
 
 @Serializable

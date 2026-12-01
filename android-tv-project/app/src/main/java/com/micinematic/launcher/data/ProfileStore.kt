@@ -160,7 +160,32 @@ data class LauncherProfileConfig(
     val voiceSpeechRate: Float = 1.0f,
     val confirmVoiceActions: Boolean = true,
     val saveSearchHistory: Boolean = false,
-    val searchHistory: List<String> = emptyList()
+    val searchHistory: List<String> = emptyList(),
+    // ---- Phase 2: iPhone "liquid glass" Home ----
+    /** Home / All Apps icon size in dp (Small 52, Medium 64, Large 80; any value 40..104). */
+    val homeIconDp: Int = 60,
+    /** Icons per row in All Apps and how many dock icons show before the dock scrolls. */
+    val appsPerRow: Int = 7,
+    /** Thickness of the glass dock's outline in dp (0 = no outline). */
+    val dockOutlineDp: Float = 1f,
+    /** Thin colored line under each dock icon. */
+    val showIconUnderline: Boolean = true,
+    /** Label under icons: FOCUSED (only the selected app), ALWAYS, NEVER. */
+    val homeLabelMode: String = "FOCUSED",
+    /** ZOOM, FADE, SLIDE_UP, NONE */
+    val openAnimation: String = "ZOOM",
+    /** Package of an ADW/Nova-compatible icon pack; empty = apps' own icons. */
+    val iconPackPackage: String = "",
+    val miniPlayerVisible: Boolean = true,
+    /** SMALL, MEDIUM, LARGE */
+    val miniPlayerSize: String = "SMALL",
+    /** LEFT, RIGHT */
+    val miniPlayerPosition: String = "RIGHT",
+    /** DARK, LIGHT */
+    val themeMode: String = "DARK",
+    val statusBarVisible: Boolean = true,
+    /** 0.8 small, 1.0 medium, 1.25 large */
+    val statusBarScale: Float = 1.0f
 )
 
 @Serializable
@@ -236,5 +261,17 @@ class ProfileStore(private val context: Context) {
 
     suspend fun resetDefaults() {
         save(PersistedLauncherState())
+    }
+
+    /** Settings backup as JSON text (profiles, layout, wallpapers list). Stays on this TV. */
+    suspend fun exportJson(): String = json.encodeToString(readSnapshot())
+
+    /** Restores a backup made by [exportJson]. Returns false if the text is not a valid backup. */
+    suspend fun importJson(raw: String): Boolean {
+        val parsed = runCatching { json.decodeFromString<PersistedLauncherState>(raw) }.getOrNull()
+            ?: return false
+        if (parsed.profiles.isEmpty()) return false
+        save(parsed)
+        return true
     }
 }
