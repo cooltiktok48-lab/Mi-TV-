@@ -23,6 +23,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -89,33 +91,52 @@ val LocalLauncherColors = compositionLocalOf { launcherColors("DARK", Color(0xFF
  * The pre-blurred, downscaled wallpaper (made once per wallpaper on a background thread).
  * Glass panels draw the slice of it that sits behind them, so there's no per-frame blur at
  * all, which is what made the old frosted panels flicker on Android 9/10.
+ *
+ * [blurred] is the heavy blur (full-screen backgrounds, Frosted style); [glass] is the light
+ * "Liquid Glass" copy (1/8 size, small box blur, slightly desaturated) used behind the dock.
  */
-class GlassBackdrop(val blurred: ImageBitmap?, rootSizeState: androidx.compose.runtime.State<IntSize>? = null) {
+class GlassBackdrop(
+    val blurred: ImageBitmap?,
+    rootSizeState: androidx.compose.runtime.State<IntSize>? = null,
+    val glass: ImageBitmap? = blurred,
+    val style: String = "LIQUID"
+) {
     private val sizeState = rootSizeState
     val rootSize: IntSize get() = sizeState?.value ?: IntSize.Zero
 }
 
 val LocalGlassBackdrop = staticCompositionLocalOf { GlassBackdrop(null) }
 
+private val RimColors = listOf(Color(0x80FFFFFF), Color(0x33FFFFFF), Color(0x14FFFFFF), Color(0x26FFFFFF), Color(0x66FFFFFF))
+private val RimStops = floatArrayOf(0f, 0.22f, 0.5f, 0.78f, 1f)
+
 /**
- * Frosted "liquid glass": blurred wallpaper slice + translucent tint + soft top highlight
- * + a thin outline. [outline] 0.dp hides the outline.
+ * "Liquid glass" drawn the way tvOS-style launchers draw it on Android 9/10:
+ * blurred wallpaper slice + #47121218 tint + two soft top sheens + a faint bottom shade
+ * + a 1.2 dp rim whose brightness runs diagonally (bright top-left, faint middle, brighter
+ * bottom-right). [outline] 0.dp hides the rim.
  */
 fun Modifier.liquidGlass(
     shape: Shape,
     tint: Color? = null,
-    outline: Dp = 1.dp,
+    outline: Dp = 1.2.dp,
     strong: Boolean = false
 ): Modifier = composed {
     val backdrop = LocalGlassBackdrop.current
     val colors = LocalLauncherColors.current
     var origin by remember { mutableStateOf(Offset.Zero) }
-    val fill = tint ?: if (strong) colors.glassTintStrong else colors.glassTint
+    val frosted = backdrop.style == "FROSTED"
+    val fill = tint ?: when {
+        colors.isLight -> if (strong) colors.glassTintStrong else colors.glassTint
+        strong -> Color(0x9E0E1118)
+        frosted -> Color(0x5C0E131C)
+        else -> Color(0x47121218)
+    }
     val base = this
         .onGloballyPositioned { origin = it.positionInRoot() }
         .clip(shape)
         .drawBehind {
-            val bmp = backdrop.blurred
+            val bmp = if (frosted) backdrop.blurred else (backdrop.glass ?: backdrop.blurred)
             val root = backdrop.rootSize
             if (bmp != null && root.width > 0 && root.height > 0) {
                 val sx = bmp.width.toFloat() / root.width
@@ -133,22 +154,56 @@ fun Modifier.liquidGlass(
                 )
             }
             drawRect(fill)
-            drawRect(
-                Brush.verticalGradient(
-                    0f to Color.White.copy(alpha = if (colors.isLight) 0.20f else 0.10f),
-                    0.45f to Color.Transparent
-                )
-            )
+            drawRect(Brush.verticalGradient(0f to Color(0x33FFFFFF), 0.45f to Color.Transparent, endY = size.height))
+            drawRect(Brush.verticalGradient(0f to Color(0x1AFFFFFF), 0.5f to Color.Transparent, endY = size.height))
+            drawRect(Brush.verticalGradient(0f to Color.Transparent, 0.6f to Color.Transparent, 1f to Color(0x1A000000), endY = size.height))
         }
     if (outline.value > 0f) {
         base.border(
             width = outline,
-            brush = Brush.linearGradient(
-                listOf(colors.glassEdge, colors.glassEdge.copy(alpha = colors.glassEdge.alpha * 0.25f), colors.glassEdge.copy(alpha = colors.glassEdge.alpha * 0.7f))
-            ),
+            brush = Brush.linearGradient(*Array(RimColors.size) { i -> RimStops[i] to RimColors[i] }),
             shape = shape
         )
     } else base
+}
+
+/**
+ * Soft two-layer drop shadow under a glass shelf (#99000000 blur 5 dp, y+3; #66000000 blur
+ * 18 dp, y+11), rendered once into a bitmap per size, so it costs nothing per frame.
+ * Put it before [liquidGlass] in the modifier chain.
+ */
+fun Modifier.glassShadow(corner: Dp): Modifier = drawWithCache {
+    val margin = 30.dp.toPx()
+    val scale = 0.5f
+    val bw = ((size.width + margin * 2) * scale).toInt().coerceAtLeast(1)
+    val bh = ((size.height + margin * 2) * scale).toInt().coerceAtLeast(1)
+    val bmp = android.graphics.Bitmap.createBitmap(bw, bh, android.graphics.Bitmap.Config.ARGB_8888)
+    val c = android.graphics.Canvas(bmp)
+    val r = corner.toPx() * scale
+    val m = margin * scale
+    val w = size.width * scale
+    val h = size.height * scale
+    fun layer(color: Int, blurDp: Float, dyDp: Float, spreadDp: Float) {
+        val blur = (blurDp.dp.toPx() * scale).coerceAtLeast(0.5f)
+        val dy = dyDp.dp.toPx() * scale
+        val sp = spreadDp.dp.toPx() * scale
+        val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = color
+            maskFilter = android.graphics.BlurMaskFilter(blur, android.graphics.BlurMaskFilter.Blur.NORMAL)
+        }
+        c.drawRoundRect(android.graphics.RectF(m - sp, m + dy - sp, m + w + sp, m + h + dy + sp), r + sp, r + sp, p)
+    }
+    layer(0x99000000.toInt(), 5f, 3f, 0f)
+    layer(0x66000000, 18f, 11f, 2f)
+    val img = bmp.asImageBitmap()
+    onDrawBehind {
+        drawImage(
+            image = img,
+            dstOffset = IntOffset(-margin.toInt(), -margin.toInt()),
+            dstSize = IntSize((size.width + margin * 2).toInt(), (size.height + margin * 2).toInt()),
+            filterQuality = FilterQuality.Low
+        )
+    }
 }
 
 /** Full-screen blurred wallpaper (for Settings, All Apps, Recents, Control Center). */

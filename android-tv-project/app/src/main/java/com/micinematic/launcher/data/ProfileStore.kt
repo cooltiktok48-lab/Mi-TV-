@@ -185,7 +185,73 @@ data class LauncherProfileConfig(
     val themeMode: String = "DARK",
     val statusBarVisible: Boolean = true,
     /** 0.8 small, 1.0 medium, 1.25 large */
-    val statusBarScale: Float = 1.0f
+    val statusBarScale: Float = 1.0f,
+    // ---- Phase 3: tvOS-launcher look ----
+    /** TVOS (app icon on its own colour, 5:3 tile) or BANNER (the app's TV banner). */
+    val tileStyle: String = "TVOS",
+    /** Tile width in dp; height is always 3/5 of it (5:3 like the reference). */
+    val tileWidthDp: Int = 154,
+    /** Extra vertical space between rows in dp. */
+    val rowGapDp: Int = 14,
+    /** 0 Square, 1 Small, 2 Default, 3 Large, 4 Round */
+    val tileCornerIndex: Int = 2,
+    /** White outline around the dock glass. */
+    val dockOutline: Boolean = true,
+    /** 0 Thin, 1 Default, 2 Thick */
+    val outlineWidthIndex: Int = 0,
+    /** LIQUID (crisp blurred wallpaper + rim) or FROSTED (soft milky blur). */
+    val glassStyle: String = "LIQUID",
+    /** FULL (folder opens full screen) or WINDOW (a glass window over Home). */
+    val folderStyle: String = "WINDOW",
+    /** FAST, NORMAL, SLOW */
+    val openSpeed: String = "NORMAL",
+    /** Show app grid rows under the dock on Home (all apps, like the reference). */
+    val homeShowAllApps: Boolean = true,
+    // status bar
+    val statusStyle: String = "FULL",
+    val statusShowWifi: Boolean = true,
+    val statusShowBluetooth: Boolean = false,
+    val statusShowSettings: Boolean = true,
+    val statusShowWeather: Boolean = true,
+    val statusShowAvatar: Boolean = true,
+    // weather (Open-Meteo, only after the user picks a place)
+    val weatherPlace: String = "",
+    val weatherLat: Double = 0.0,
+    val weatherLon: Double = 0.0,
+    val weatherFahrenheit: Boolean = false,
+    // widgets above the dock
+    val showWidgets: Boolean = true,
+    /** Ordered widget ids: WEATHER, SUN_TIMES, NOW_PLAYING */
+    val widgets: List<String> = listOf("WEATHER", "SUN_TIMES"),
+    // appearance
+    /** DARK, LIGHT, AUTO (light from sunrise to sunset, needs a weather place) */
+    val settingsBackground: String = "GLASS",
+    val interfaceSounds: Boolean = false,
+    /** Emoji shown as the profile picture. */
+    val avatarEmoji: String = "",
+    // standby / idle
+    /** WALLPAPER (wallpaper only), STANDBY (clock), AERIAL (Apple aerial video) */
+    val idleMode: String = "WALLPAPER",
+    /** DIGITAL, BIG, ANALOG */
+    val standbyStyle: String = "DIGITAL",
+    val standbyColor: Long = 0xFFFFFFFFL,
+    val standbyShowWeather: Boolean = true,
+    val standbyOnWallpaper: Boolean = true,
+    /** Aerial category: ALL, LANDSCAPES, CITIES, SPACE, UNDERWATER */
+    val aerialCategory: String = "ALL",
+    val aerialShowPlace: Boolean = true,
+    // recents
+    /** SMALL, MEDIUM, LARGE */
+    val recentCardSize: String = "MEDIUM",
+    val recentShowRam: Boolean = true,
+    /** Package -> time it was closed from Recent Apps (hidden until used again). */
+    val recentClosed: Map<String, Long> = emptyMap(),
+    // remote
+    val doubleHomeRecents: Boolean = true,
+    // kids mode
+    val kidsMode: Boolean = false,
+    val kidsPin: String = "",
+    val kidsAllowed: List<String> = emptyList()
 )
 
 @Serializable
@@ -194,7 +260,9 @@ data class PersistedLauncherState(
     val profiles: List<LauncherProfileConfig> = listOf(LauncherProfileConfig()),
     val wallpapers: List<LocalWallpaperEntry> = defaultBundledWallpapers(),
     /** Bumped when a release changes Home defaults that older saved settings should pick up once. */
-    val homeLayoutRevision: Int = 0
+    val homeLayoutRevision: Int = 0,
+    /** First-run setup finished (Phase 3). */
+    val setupDone: Boolean = false
 ) {
     fun activeProfile(): LauncherProfileConfig =
         profiles.firstOrNull { it.id == activeProfileId } ?: profiles.first()
@@ -220,22 +288,27 @@ class ProfileStore(private val context: Context) {
      */
     private fun migrateHomeLayout(state: PersistedLauncherState): PersistedLauncherState {
         if (state.homeLayoutRevision >= CURRENT_HOME_LAYOUT_REVISION) return state
+        val wasOld = state.homeLayoutRevision < 2
         return state.copy(
             homeLayoutRevision = CURRENT_HOME_LAYOUT_REVISION,
+            // People updating from 4.4 already use the launcher: don't show the welcome tour again.
+            setupDone = state.setupDone || (wasOld && state.homeLayoutRevision >= 1),
             profiles = state.profiles.map { profile ->
                 profile.copy(
                     clock = profile.clock.copy(
                         style = "GLASS_PILL",
                         anchor = "TOP_RIGHT",
                         borderAlpha = profile.clock.borderAlpha.coerceAtLeast(0.22f)
-                    )
+                    ),
+                    // Phase 3: 5:3 tvOS tiles, 6 per row like the reference.
+                    appsPerRow = if (wasOld) 6 else profile.appsPerRow
                 )
             }
         )
     }
 
     private companion object {
-        const val CURRENT_HOME_LAYOUT_REVISION = 1
+        const val CURRENT_HOME_LAYOUT_REVISION = 2
     }
 
     suspend fun readSnapshot(): PersistedLauncherState = stateFlow.first()

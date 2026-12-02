@@ -1,4 +1,5 @@
 <resources>
     <string name="app_name">MI CINEMATIC LAUNCHER</string>
     <string name="media_listener_label">Mi Cinematic Media Session Bridge</string>
+    <string name="dream_label">Mi Cinematic StandBy</string>
 </resources>

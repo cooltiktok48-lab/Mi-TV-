@@ -2,19 +2,18 @@ package com.micinematic.launcher.ui
 
 import android.text.format.DateUtils
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Memory
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -23,6 +22,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
@@ -33,218 +33,246 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.micinematic.launcher.data.InstalledTvApp
 import com.micinematic.launcher.system.QuickSettingsBridge
 import com.micinematic.launcher.system.RamInfo
-import com.micinematic.launcher.system.RecentAppEntry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * iPhone-style app switcher: big cards in a row over the blurred wallpaper.
- * Data comes from Android's Usage Access (the user grants it once). "Close" frees the app's
- * background memory (killBackgroundProcesses); Android doesn't allow a launcher to force-stop apps.
+ * Recent Apps like the reference app switcher: big 16:9 cards in a row over the blurred
+ * wallpaper, the app's icon and name above each card, a RAM capsule at the top right and
+ * "Press ▲ on an app to close it" at the bottom.
+ *
+ * The list merges Android's Usage Access (last 7 days) with the apps opened from this launcher,
+ * so it works even before Usage Access is allowed. Closing frees the app's background memory
+ * (Android doesn't let a launcher force-stop apps) and hides it until it is used again.
  */
 @Composable
 fun RecentAppsScreen(
     installedApps: List<InstalledTvApp>,
+    launcherRecents: List<String>,
+    closedAt: Map<String, Long>,
+    cardSize: String,
+    showRam: Boolean,
     quickSettings: QuickSettingsBridge,
     resumeTick: Int,
     onOpenApp: (InstalledTvApp) -> Unit,
+    onClosed: (packageName: String?) -> Unit,
     onMessage: (String) -> Unit,
     onClose: () -> Unit
 ) {
     BackHandler(onBack = onClose)
-    val colors = LocalLauncherColors.current
+    val scope = rememberCoroutineScope()
     val byPkg = remember(installedApps) { installedApps.associateBy { it.packageName } }
     var hasAccess by remember { mutableStateOf(quickSettings.hasUsageAccess()) }
-    var recents by remember { mutableStateOf<List<RecentAppEntry>?>(null) }
+    var usage by remember { mutableStateOf<List<Pair<String, Long>>?>(null) }
     var ram by remember { mutableStateOf<RamInfo?>(null) }
-    var closed by remember { mutableStateOf(setOf<String>()) }
-    var menuFor by remember { mutableStateOf<InstalledTvApp?>(null) }
+    var removed by remember { mutableStateOf(setOf<String>()) }
 
     LaunchedEffect(resumeTick, installedApps.size) {
         hasAccess = quickSettings.hasUsageAccess()
-        recents = withContext(Dispatchers.IO) { quickSettings.recentApps(byPkg.keys, 12) }
+        usage = withContext(Dispatchers.IO) {
+            quickSettings.recentApps(byPkg.keys, 20).map { it.packageName to it.lastUsedMs }
+        }
     }
-    LaunchedEffect(Unit) {
-        while (true) {
+    LaunchedEffect(showRam) {
+        while (showRam) {
             ram = withContext(Dispatchers.IO) { quickSettings.ramInfo() }
             delay(3000)
         }
     }
 
-    val visible = recents.orEmpty().filter { it.packageName !in closed }.mapNotNull { e -> byPkg[e.packageName]?.let { it to e } }
-    val firstFocus = remember { FocusRequester() }
-    LaunchedEffect(visible.isNotEmpty(), hasAccess) { delay(150); runCatching { firstFocus.requestFocus() } }
+    val items = remember(usage, launcherRecents, closedAt, removed, byPkg) {
+        val seen = LinkedHashMap<String, Long>()
+        usage.orEmpty().forEach { (p, t) -> if (p !in seen) seen[p] = t }
+        launcherRecents.forEach { p -> if (p !in seen) seen[p] = 0L }
+        seen.entries
+            .filter { (p, t) ->
+                val c = closedAt[p]
+                p !in removed && byPkg.containsKey(p) && (c == null || t > c)
+            }
+            .mapNotNull { (p, t) -> byPkg[p]?.let { it to t } }
+            .take(16)
+    }
+
+    val first = remember { FocusRequester() }
+    LaunchedEffect(items.isNotEmpty()) { delay(140); runCatching { first.requestFocus() } }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        BlurredWallpaperLayer()
+        BlurredWallpaperLayer(dim = Color(0x8C000000))
 
         Text(
-            "Recent Apps", color = colors.text, fontSize = 22.sp, fontWeight = FontWeight.Bold,
-            modifier = Modifier.align(Alignment.TopStart).padding(start = 48.dp, top = 30.dp)
+            "Recent Apps", color = Color(0xE6FFFFFF), fontSize = 20.sp, fontWeight = FontWeight.Bold,
+            modifier = Modifier.align(Alignment.TopStart).padding(start = 55.dp, top = 34.dp)
         )
-        ram?.let { r ->
+        if (showRam) ram?.let { r ->
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.align(Alignment.TopEnd).padding(end = 48.dp, top = 30.dp)
-                    .liquidGlass(RoundedCornerShape(50)).padding(horizontal = 14.dp, vertical = 7.dp)
+                modifier = Modifier.align(Alignment.TopEnd).padding(end = 55.dp, top = 28.dp).height(40.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Brush.verticalGradient(listOf(Color(0x38FFFFFF), Color(0x14FFFFFF))))
+                    .border(1.dp, Color(0x59FFFFFF), RoundedCornerShape(24.dp))
+                    .padding(horizontal = 16.dp)
             ) {
-                Icon(Icons.Rounded.Memory, null, tint = colors.text, modifier = Modifier.size(16.dp))
-                Text(r.label(), color = colors.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            }
-        }
-
-        when {
-            !hasAccess -> Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.align(Alignment.Center).widthIn(max = 520.dp)
-                    .liquidGlass(RoundedCornerShape(26.dp), strong = true).padding(24.dp)
-            ) {
-                Text("Allow Usage Access", color = colors.text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                Text(
-                    "Android only tells a launcher which apps you used recently after you turn on Usage Access for MI CINEMATIC LAUNCHER. Nothing leaves your TV.",
-                    color = colors.subtext, fontSize = 13.sp, textAlign = TextAlign.Center
-                )
-                Box(
-                    modifier = Modifier.focusRequester(firstFocus)
-                        .tvFocusable(shape = RoundedCornerShape(14.dp)) {
-                            quickSettings.openUsageAccessSettings().onFailure { onMessage(it.message ?: "") }
-                        }
-                        .clip(RoundedCornerShape(14.dp)).background(colors.accent)
-                        .padding(horizontal = 18.dp, vertical = 10.dp)
-                ) { Text("Open Usage Access", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
-            }
-            recents == null -> Unit
-            visible.isEmpty() -> Text(
-                "No recent apps yet. Apps you open will show up here.",
-                color = colors.subtext, fontSize = 15.sp, modifier = Modifier.align(Alignment.Center)
-            )
-            else -> LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(28.dp),
-                contentPadding = PaddingValues(horizontal = 64.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.align(Alignment.Center).fillMaxWidth()
-            ) {
-                itemsIndexed(visible, key = { _, it -> it.first.packageName }) { idx, (app, entry) ->
-                    RecentCard(
-                        app = app,
-                        lastUsedMs = entry.lastUsedMs,
-                        modifier = if (idx == 0) Modifier.focusRequester(firstFocus) else Modifier,
-                        onOpen = { onOpenApp(app) },
-                        onMenu = { menuFor = app }
-                    )
+                Text("RAM " + r.label(), color = Color.White, fontSize = 13.sp)
+                Spacer(Modifier.width(12.dp))
+                val frac = if (r.totalBytes > 0) (r.usedBytes.toFloat() / r.totalBytes).coerceIn(0f, 1f) else 0f
+                Box(Modifier.size(90.dp, 6.dp).clip(RoundedCornerShape(2.dp)).background(Color(0x4DFFFFFF))) {
+                    Box(Modifier.fillMaxHeight().fillMaxWidth(frac).clip(RoundedCornerShape(2.dp)).background(Color.White))
                 }
             }
         }
 
-        Text(
-            "OK opens · hold OK or press Menu to Close (frees its background memory; Android doesn't let launchers force-stop apps)",
-            color = colors.subtext, fontSize = 11.sp, textAlign = TextAlign.Center,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp, start = 48.dp, end = 48.dp)
-        )
-
-        menuFor?.let { app ->
-            RecentActionSheet(
-                app = app,
-                onOpen = { menuFor = null; onOpenApp(app) },
-                onCloseApp = {
-                    quickSettings.closeBackgroundApp(app.packageName)
-                        .onSuccess { closed = closed + app.packageName; onMessage("Freed ${app.displayLabel}'s background memory") }
-                        .onFailure { onMessage(it.message ?: "Couldn't close ${app.displayLabel}") }
-                    menuFor = null
-                },
-                onDismiss = { menuFor = null }
-            )
+        if (items.isEmpty()) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.align(Alignment.Center).widthIn(max = 520.dp)
+            ) {
+                Text("No recent apps yet", color = Color(0xB3FFFFFF), fontSize = 16.sp)
+                if (!hasAccess) {
+                    Text(
+                        "Apps you open from this launcher show up here. Allow Usage Access to also see apps opened another way.",
+                        color = Color(0x99FFFFFF), fontSize = 12.sp, textAlign = TextAlign.Center
+                    )
+                    PillAction("Allow Usage Access", Modifier.focusRequester(first)) {
+                        quickSettings.openUsageAccessSettings().onFailure { onMessage(it.message ?: "") }
+                    }
+                } else {
+                    PillAction("Back to Home", Modifier.focusRequester(first), onClose)
+                }
+            }
+        } else {
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val frac = when (cardSize) { "SMALL" -> 0.36f; "LARGE" -> 0.52f; else -> 0.45f }
+                val cardW = maxWidth * frac
+                val side = (maxWidth - cardW) / 2
+                val listState = rememberLazyListState()
+                LazyRow(
+                    state = listState,
+                    horizontalArrangement = Arrangement.spacedBy(28.dp),
+                    contentPadding = PaddingValues(horizontal = side),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.align(Alignment.Center).fillMaxWidth().padding(top = 20.dp)
+                ) {
+                    itemsIndexed(items, key = { _, it -> it.first.packageName }) { idx, (app, t) ->
+                        RecentCard(
+                            app = app,
+                            lastUsedMs = t,
+                            width = cardW,
+                            modifier = if (idx == 0) Modifier.focusRequester(first) else Modifier,
+                            onFocused = { scope.launch { runCatching { listState.animateScrollToItem(idx) } } },
+                            onOpen = { onOpenApp(app) },
+                            onCloseApp = {
+                                quickSettings.closeBackgroundApp(app.packageName)
+                                removed = removed + app.packageName
+                                onClosed(app.packageName)
+                                onMessage("${app.displayLabel} closed")
+                            }
+                        )
+                    }
+                }
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 32.dp)
+            ) {
+                Text("Press ▲ on an app to close it", color = Color(0x99FFFFFF), fontSize = 13.sp)
+                PillAction("Close All", Modifier) {
+                    items.forEach { quickSettings.closeBackgroundApp(it.first.packageName) }
+                    removed = removed + items.map { it.first.packageName }
+                    onClosed(null)
+                    onMessage("Closed ${items.size} apps")
+                }
+            }
         }
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PillAction(label: String, modifier: Modifier, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Box(
+        modifier = modifier
+            .onFocusChanged { focused = it.isFocused }
+            .clip(RoundedCornerShape(50))
+            .background(if (focused) Color.White else Color(0x33FFFFFF))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 8.dp)
+    ) { Text(label, color = if (focused) Color(0xFF111111) else Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+}
+
 @Composable
 private fun RecentCard(
     app: InstalledTvApp,
     lastUsedMs: Long,
+    width: Dp,
     modifier: Modifier,
+    onFocused: () -> Unit,
     onOpen: () -> Unit,
-    onMenu: () -> Unit
+    onCloseApp: () -> Unit
 ) {
-    val colors = LocalLauncherColors.current
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (focused) 1.07f else 0.96f, tween(160), label = "recentScale")
-    val shape = RoundedCornerShape(30.dp)
+    val t by animateFloatAsState(if (focused) 1f else 0f, tween(260, easing = LinearOutSlowInEasing), label = "recentFocus")
+    val fly = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val shape = RoundedCornerShape(22.dp)
+    val height = width * (9f / 16f)
+    val tile = rememberAppTile(app)
+    val accent = tile?.let { Color(it.accentArgb) } ?: Color(app.dominantColorHex)
+
     Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
-            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .width(width)
+            .graphicsLayer {
+                val s = 0.97f + 0.03f * t
+                scaleX = s; scaleY = s
+                alpha = (0.45f + 0.55f * t) * (1f - fly.value)
+                translationY = -size.height * 1.6f * fly.value
+            }
             .onPreviewKeyEvent { ev ->
-                if (focused && ev.type == KeyEventType.KeyUp && ev.key == Key.Menu) { onMenu(); true } else false
+                if (focused && ev.type == KeyEventType.KeyDown && (ev.key == Key.DirectionUp || ev.key == Key.Menu)) {
+                    scope.launch {
+                        fly.animateTo(1f, tween(300, easing = LinearOutSlowInEasing))
+                        onCloseApp()
+                    }
+                    true
+                } else false
             }
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(start = 6.dp, bottom = 10.dp)
+        ) {
+            AppTileArt(app, 34.dp, 5.dp)
+            Text(app.displayLabel, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (lastUsedMs > 0L) {
+                Text(
+                    DateUtils.getRelativeTimeSpanString(lastUsedMs, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString(),
+                    color = Color(0x99FFFFFF), fontSize = 11.sp, maxLines = 1
+                )
+            }
+        }
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
-                .size(width = 230.dp, height = 300.dp)
-                .liquidGlass(shape, strong = focused)
-                .then(if (focused) Modifier.border(2.5.dp, Color.White, shape) else Modifier)
-                .onFocusChanged { focused = it.isFocused }
-                .combinedClickable(onClick = onOpen, onLongClick = onMenu)
-                .padding(16.dp)
+                .size(width, height)
+                .graphicsLayer { shadowElevation = (8f + 16f * t) * density; this.shape = shape; clip = false }
+                .clip(shape)
+                .background(Brush.linearGradient(listOf(accent.copy(alpha = 0.95f), Color(0xFF1C1C1E))))
+                .border(if (focused) 2.dp else 1.dp, if (focused) Color.White else Color(0x40FFFFFF), shape)
+                .onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocused() }
+                .clickable(onClick = onOpen)
         ) {
-            AppIconArt(app = app, size = 110.dp)
-            Spacer(Modifier.height(18.dp))
-            Text(
-                app.displayLabel, color = colors.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
-                maxLines = 1, overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                DateUtils.getRelativeTimeSpanString(lastUsedMs, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString(),
-                color = colors.subtext, fontSize = 12.sp
-            )
+            AppTileArt(app, width * 0.42f, width * 0.04f)
         }
-    }
-}
-
-@Composable
-private fun RecentActionSheet(
-    app: InstalledTvApp,
-    onOpen: () -> Unit,
-    onCloseApp: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    BackHandler(onBack = onDismiss)
-    val colors = LocalLauncherColors.current
-    val first = remember { FocusRequester() }
-    LaunchedEffect(Unit) { delay(80); runCatching { first.requestFocus() } }
-    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize().background(Color(0x66000000))) {
-        Column(
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.width(320.dp).liquidGlass(RoundedCornerShape(24.dp), strong = true).padding(16.dp)
-        ) {
-            Text(app.displayLabel, color = colors.text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            SheetButton("Open", Modifier.focusRequester(first), onOpen)
-            SheetButton("Close (free background memory)", Modifier, onCloseApp, danger = true)
-            SheetButton("Cancel", Modifier, onDismiss)
-        }
-    }
-}
-
-@Composable
-internal fun SheetButton(label: String, modifier: Modifier, onClick: () -> Unit, danger: Boolean = false) {
-    val colors = LocalLauncherColors.current
-    val shape = RoundedCornerShape(14.dp)
-    Box(
-        modifier = modifier.fillMaxWidth()
-            .tvFocusable(shape = shape, focusScale = 1.02f, onClick = onClick)
-            .clip(shape).background(colors.glassTint).padding(horizontal = 14.dp, vertical = 11.dp)
-    ) {
-        Text(label, color = if (danger) Color(0xFFFF453A) else colors.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
     }
 }

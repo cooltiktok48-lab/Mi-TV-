@@ -19,7 +19,7 @@ import java.io.File
 import java.io.InputStream
 
 /** The wallpaper at screen resolution plus a small pre-blurred copy for the glass panels. */
-class WallpaperBitmaps(val full: Bitmap, val blurred: Bitmap)
+class WallpaperBitmaps(val full: Bitmap, val blurred: Bitmap, val glass: Bitmap = blurred)
 
 /** An emoji wallpaper made in the app: one emoji on a two-color gradient. */
 data class EmojiWallpaperSpec(val emoji: String, val topArgb: Long, val bottomArgb: Long) {
@@ -77,7 +77,8 @@ object WallpaperImages {
             EmojiWallpaperSpec.parse(uri)?.let { renderEmoji(it, sw, sh) } ?: decodeForScreen(context, uri, sw, sh)
         }.getOrNull() ?: return@withContext null
         val blurred = runCatching { makeBlurred(full, sw, sh) }.getOrNull() ?: return@withContext null
-        val result = WallpaperBitmaps(full, blurred)
+        val glass = runCatching { makeLiquidGlass(full, sw, sh) }.getOrNull() ?: blurred
+        val result = WallpaperBitmaps(full, blurred, glass)
         cache.put(uri, result)
         result
     }
@@ -142,6 +143,24 @@ object WallpaperImages {
         val th = (sh / 10).coerceAtLeast(54)
         val small = centerCropScaled(full, tw, th)
         return boxBlur(small, 5, 3)
+    }
+
+    /**
+     * "Liquid" glass source, the way tvOS-style launchers do it on Android 9/10 (no RenderEffect):
+     * the wallpaper at 1/8 size, three box-blur passes of radius 2 and saturation x0.92.
+     * Panels draw the slice of it that sits behind them, so nothing is blurred per frame.
+     */
+    private fun makeLiquidGlass(full: Bitmap, sw: Int, sh: Int): Bitmap {
+        val small = centerCropScaled(full, (sw / 8).coerceAtLeast(120), (sh / 8).coerceAtLeast(68))
+        val blurred = boxBlur(small, 2, 3)
+        return saturate(blurred, 0.92f)
+    }
+
+    fun saturate(bmp: Bitmap, sat: Float): Bitmap {
+        val out = Bitmap.createBitmap(bmp.width, bmp.height, Bitmap.Config.ARGB_8888)
+        val cm = android.graphics.ColorMatrix().apply { setSaturation(sat) }
+        Canvas(out).drawBitmap(bmp, 0f, 0f, Paint().apply { colorFilter = android.graphics.ColorMatrixColorFilter(cm) })
+        return out
     }
 
     private fun centerCropScaled(src: Bitmap, tw: Int, th: Int): Bitmap {

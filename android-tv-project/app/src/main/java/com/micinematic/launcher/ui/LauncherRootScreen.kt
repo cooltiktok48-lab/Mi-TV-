@@ -81,7 +81,11 @@ fun LauncherRootScreen(
     onRecordVoiceExchange: (spoken: String, reply: String, speechRate: Float) -> Unit,
     onClearVoiceHistory: () -> Unit,
     onIconsMutated: () -> Unit,
-    onOverlayStateChanged: (hasOverlay: Boolean, closeOverlay: () -> Unit) -> Unit
+    onOverlayStateChanged: (hasOverlay: Boolean, closeOverlay: () -> Unit) -> Unit,
+    homePressTick: Int = 0,
+    permissionTick: Int = 0,
+    onRequestLocationPermission: () -> Unit = {},
+    onRestartLauncher: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -107,6 +111,15 @@ fun LauncherRootScreen(
     var clock by remember { mutableStateOf(format12HourTime()) }
     var homeFocusTrigger by remember { mutableIntStateOf(0) }
     var wifiConnected by remember { mutableStateOf(true) }
+    var btOn by remember { mutableStateOf(false) }
+    val radio = remember { com.micinematic.launcher.system.RadioBridge(context) }
+    val weatherRepo = remember { com.micinematic.launcher.system.WeatherRepository(context) }
+    var weather by remember { mutableStateOf<com.micinematic.launcher.system.WeatherNow?>(null) }
+    var weatherRefresh by remember { mutableIntStateOf(0) }
+    var homeFolder by remember { mutableStateOf<FolderRecord?>(null) }
+    var pinFor by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var editingName by remember { mutableStateOf(false) }
+    var lastHomePressMs by remember { mutableLongStateOf(0L) }
 
     var localPickerMode by remember { mutableStateOf<String?>(null) }
     var scannedImages by remember { mutableStateOf<List<DeviceImageItem>>(emptyList()) }
@@ -119,16 +132,32 @@ fun LauncherRootScreen(
     }
     val launchable = remember(installedApps) { installedApps.map { it.packageName }.toSet() }
 
-    val dockApps = remember(installedApps, profile.favoritePackages, profile.hiddenPackages) {
+    val kidsActive = profile.kidsMode && profile.kidsPin.length == 4
+    val dockApps = remember(installedApps, profile.favoritePackages, profile.hiddenPackages, kidsActive, profile.kidsAllowed) {
         val map = installedApps.associateBy { it.packageName }
-        profile.favoritePackages.mapNotNull { map[it] }.filter { it.packageName !in profile.hiddenPackages }
+        if (kidsActive) profile.kidsAllowed.mapNotNull { map[it] }
+        else profile.favoritePackages.mapNotNull { map[it] }.filter { it.packageName !in profile.hiddenPackages }
             .ifEmpty { installedApps.filter { it.packageName !in profile.hiddenPackages }.take(6) }
     }
+    val homeGrid = remember(installedApps, dockApps, profile.hiddenPackages, profile.folders, kidsActive, profile.drawerSort, profile.recentPackages) {
+        if (kidsActive) emptyList() else {
+            val map = installedApps.associateBy { it.packageName }
+            val dockSet = dockApps.map { it.packageName }.toSet()
+            val inFolders = profile.folders.flatMap { it.packages }.toSet()
+            val folders = profile.folders.map { f -> HomeCell.Folder(f, f.packages.mapNotNull { map[it] }) }
+            var loose = installedApps.filter { it.packageName !in dockSet && it.packageName !in profile.hiddenPackages && it.packageName !in inFolders }
+            if (profile.drawerSort == "RECENT") {
+                val order = profile.recentPackages.withIndex().associate { it.value to it.index }
+                loose = loose.sortedWith(compareBy({ order[it.packageName] ?: Int.MAX_VALUE }, { it.displayLabel.lowercase() }))
+            }
+            folders + loose.map { HomeCell.App(it) }
+        }
+    }
     // Warm the icon cache for the dock first, then everything else, off the main thread.
-    LaunchedEffect(installedApps, profile.iconPackPackage) {
+    LaunchedEffect(installedApps, profile.iconPackPackage, profile.tileStyle) {
         withContext(Dispatchers.IO) {
-            dockApps.forEach { iconRepo.load(it, profile.iconPackPackage) }
-            installedApps.forEach { iconRepo.load(it, profile.iconPackPackage) }
+            dockApps.forEach { iconRepo.loadTile(it, profile.iconPackPackage, profile.tileStyle) }
+            installedApps.forEach { iconRepo.loadTile(it, profile.iconPackPackage, profile.tileStyle) }
         }
     }
     var iconPacks by remember { mutableStateOf<List<IconPackInfo>>(emptyList()) }
@@ -141,6 +170,7 @@ fun LauncherRootScreen(
         ?: state.wallpapers.firstOrNull()
     var wallFull by remember { mutableStateOf<ImageBitmap?>(null) }
     var wallBlur by remember { mutableStateOf<ImageBitmap?>(null) }
+    var wallGlass by remember { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(activeWallpaper?.uriString, loaded) {
         if (!loaded) return@LaunchedEffect
         val uri = activeWallpaper?.uriString ?: return@LaunchedEffect
@@ -148,12 +178,26 @@ fun LauncherRootScreen(
         if (bmps != null) {
             wallFull = bmps.full.asImageBitmap()
             wallBlur = bmps.blurred.asImageBitmap()
+            wallGlass = bmps.glass.asImageBitmap()
+            withContext(Dispatchers.IO) { com.micinematic.launcher.standby.StandByDream.saveWallpaper(context, bmps.full) }
         } else {
             toast = "Couldn't open this wallpaper. It may have been moved or deleted."
         }
     }
     val rootSize = remember { mutableStateOf(IntSize.Zero) }
-    val backdrop = remember(wallBlur) { GlassBackdrop(wallBlur, rootSize) }
+    val backdrop = remember(wallBlur, wallGlass, profile.glassStyle) { GlassBackdrop(wallBlur, rootSize, wallGlass, profile.glassStyle) }
+    LaunchedEffect(profile.standbyColor, profile.standbyOnWallpaper) {
+        com.micinematic.launcher.standby.StandByDream.saveSettings(context, profile.standbyColor.toInt(), profile.standbyOnWallpaper)
+    }
+    // Weather: only after the user picked a place; cached reading first, then every 30 minutes.
+    LaunchedEffect(profile.weatherPlace, profile.weatherLat, profile.weatherLon, weatherRefresh) {
+        if (profile.weatherPlace.isBlank()) { weather = null; return@LaunchedEffect }
+        weatherRepo.cached(profile.weatherLat, profile.weatherLon)?.let { weather = it.copy(place = profile.weatherPlace) }
+        while (true) {
+            weatherRepo.fetch(profile.weatherPlace, profile.weatherLat, profile.weatherLon).onSuccess { weather = it }
+            delay(30 * 60 * 1000L)
+        }
+    }
 
     val accentHex = if (profile.autoThemeFromWallpaper && activeWallpaper != null) activeWallpaper.accentHex else profile.accentHex
     val accentColor = remember(accentHex) { Color(accentHex) }
@@ -164,6 +208,7 @@ fun LauncherRootScreen(
         while (true) {
             clock = format12HourTime()
             wifiConnected = quickSettings.wifiStatus().let { it != "Not connected" }
+            btOn = radio.isBtOn()
             delay(1000L)
         }
     }
@@ -201,14 +246,18 @@ fun LauncherRootScreen(
     LaunchedEffect(resumeTick) { openAnim.snapTo(0f); homeFocusTrigger++ }
 
     fun launch(app: InstalledTvApp) {
+        if (kidsActive && app.packageName !in profile.kidsAllowed) { toast = "Not allowed in Kids Mode"; return }
         scope.launch {
             if (profile.openAnimation != "NONE" && profile.animationsEnabled) {
                 openAnim.snapTo(0f)
-                openAnim.animateTo(1f, tween(230))
+                openAnim.animateTo(1f, tween(when (profile.openSpeed) { "FAST" -> 160; "SLOW" -> 380; else -> 240 }))
             }
             appRepo.launchApp(app.packageName).onSuccess {
                 profileStore.updateActiveProfile {
-                    copy(recentPackages = (listOf(app.packageName) + recentPackages.filter { it != app.packageName }).take(16))
+                    copy(
+                        recentPackages = (listOf(app.packageName) + recentPackages.filter { it != app.packageName }).take(16),
+                        recentClosed = recentClosed - app.packageName
+                    )
                 }
             }.onFailure {
                 openAnim.snapTo(0f)
@@ -239,6 +288,23 @@ fun LauncherRootScreen(
 
     fun transport(local: () -> Unit, remote: () -> Unit) {
         if (resolveNowPlaying(mediaState, localAudioState)?.isLocal == true) local() else remote()
+    }
+
+    /** In Kids Mode, grown-up screens ask for the parent PIN first. */
+    fun guarded(action: () -> Unit) {
+        if (kidsActive) pinFor = action else action()
+    }
+
+    // Home button: one press returns to Home, two quick presses open Recent Apps.
+    LaunchedEffect(homePressTick) {
+        if (homePressTick == 0) return@LaunchedEffect
+        val now = System.currentTimeMillis()
+        val double = now - lastHomePressMs < 550L && profile.doubleHomeRecents
+        lastHomePressMs = now
+        if (screensaverActive) onExitScreensaver()
+        showControlCenter = false; showSearch = false; showVoice = false; showMusicPlayer = false; homeFolder = null
+        screen = if (double) TvScreen.RECENTS else TvScreen.HOME
+        if (!double) homeFocusTrigger++
     }
 
     // ------------------------------------------------------------------ voice commands (unchanged behaviour)
@@ -279,10 +345,13 @@ fun LauncherRootScreen(
 
     // ------------------------------------------------------------------ Back for overlays without their own handler
     val simpleOverlay = showSearch || showVoice || showProfiles || localPickerMode != null ||
-        customizeApp != null || renamingApp != null || namingFolder || showMusicPlayer
-    LaunchedEffect(simpleOverlay, showSearch, showVoice, showProfiles, localPickerMode, customizeApp, renamingApp, namingFolder, showMusicPlayer) {
+        customizeApp != null || renamingApp != null || namingFolder || showMusicPlayer || homeFolder != null || pinFor != null || editingName
+    LaunchedEffect(simpleOverlay, showSearch, showVoice, showProfiles, localPickerMode, customizeApp, renamingApp, namingFolder, showMusicPlayer, homeFolder, pinFor, editingName) {
         onOverlayStateChanged(simpleOverlay) {
             when {
+                pinFor != null -> pinFor = null
+                editingName -> editingName = false
+                homeFolder != null -> homeFolder = null
                 localPickerMode != null -> localPickerMode = null
                 renamingApp != null -> renamingApp = null
                 namingFolder -> namingFolder = false
@@ -305,7 +374,8 @@ fun LauncherRootScreen(
         LocalLauncherColors provides colors,
         LocalGlassBackdrop provides backdrop,
         LocalIconRepository provides iconRepo,
-        LocalIconPack provides profile.iconPackPackage
+        LocalIconPack provides profile.iconPackPackage,
+        LocalTileStyle provides profile.tileStyle
     ) {
         Box(
             modifier = Modifier
@@ -327,6 +397,10 @@ fun LauncherRootScreen(
                 }
             }
 
+            if (screensaverActive) {
+                IdleOverlay(profile, weather)
+            }
+
             if (!screensaverActive) {
                 // Soft bottom shade so the dock reads well on bright wallpapers.
                 Box(
@@ -345,8 +419,10 @@ fun LauncherRootScreen(
                             val t = openAnim.value
                             when (profile.openAnimation) {
                                 "ZOOM" -> { scaleX = 1f + 0.18f * t; scaleY = 1f + 0.18f * t; alpha = 1f - t }
+                                "REVEAL" -> { scaleX = 1f + 0.05f * t; scaleY = 1f + 0.05f * t; alpha = 1f - 0.85f * t }
                                 "FADE" -> alpha = 1f - t
-                                "SLIDE_UP" -> { translationY = -size.height * 0.25f * t; alpha = 1f - t }
+                                "RISE", "SLIDE_UP" -> { translationY = -size.height * 0.25f * t; alpha = 1f - t }
+                                "POP" -> { val k = 1f - 0.1f * t; scaleX = k; scaleY = k; alpha = 1f - t }
                                 else -> Unit
                             }
                         }
@@ -354,23 +430,36 @@ fun LauncherRootScreen(
                         HomeScreen(
                             profile = profile,
                             dockApps = dockApps,
+                            gridCells = homeGrid,
                             time = clock,
                             wifiConnected = wifiConnected,
+                            btOn = btOn,
+                            weather = weather,
                             nowPlaying = nowPlaying,
                             media = mediaState,
                             focusTrigger = homeFocusTrigger,
                             toast = toast,
+                            kidsMode = kidsActive,
                             onLaunch = { launch(it) },
                             onAppOptions = { customizeApp = it },
-                            onOpenAllApps = { screen = TvScreen.ALL_APPS },
-                            onOpenSearch = { showSearch = true },
-                            onOpenControlCenter = { showControlCenter = true },
+                            onOpenFolder = { homeFolder = it },
+                            onOpenAllApps = { if (!kidsActive) screen = TvScreen.ALL_APPS },
+                            onOpenSearch = { if (!kidsActive) showSearch = true },
+                            onOpenControlCenter = { guarded { showControlCenter = true } },
+                            onOpenSettings = { guarded { screen = TvScreen.SETTINGS } },
                             onOpenPlayer = { showMusicPlayer = true },
                             onPrevious = { transport({ localAudioPlayer.skipPrevious() }, { mediaBridge.skipPrevious() }) },
                             onPlayPause = { transport({ localAudioPlayer.togglePlayPause() }, { mediaBridge.togglePlayPause() }) },
                             onNext = { transport({ localAudioPlayer.skipNext() }, { mediaBridge.skipNext() }) },
                             onOpenAccess = { openAccess() }
                         )
+                    }
+                }
+
+                if (homeVisible && profile.openAnimation == "REVEAL" && openAnim.value > 0f) {
+                    androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                        val r = kotlin.math.hypot(size.width, size.height) / 2f
+                        drawCircle(Color.Black, radius = r * openAnim.value)
                     }
                 }
 
@@ -384,14 +473,34 @@ fun LauncherRootScreen(
                         onOpenSearch = { showSearch = true },
                         onClose = { screen = TvScreen.HOME }
                     )
-                    TvScreen.RECENTS -> RecentAppsScreen(
-                        installedApps = installedApps,
-                        quickSettings = quickSettings,
-                        resumeTick = resumeTick,
-                        onOpenApp = { launch(it) },
-                        onMessage = { toast = it },
-                        onClose = { screen = TvScreen.HOME }
-                    )
+                    TvScreen.RECENTS -> Box(Modifier.fillMaxSize()) {
+                        RecentAppsScreen(
+                            installedApps = installedApps,
+                            launcherRecents = profile.recentPackages,
+                            closedAt = profile.recentClosed,
+                            cardSize = profile.recentCardSize,
+                            showRam = profile.recentShowRam,
+                            quickSettings = quickSettings,
+                            resumeTick = resumeTick,
+                            onOpenApp = { launch(it) },
+                            onClosed = { pkg ->
+                                val now = System.currentTimeMillis()
+                                update { p ->
+                                    val names = if (pkg != null) listOf(pkg) else (p.recentPackages + installedApps.map { it.packageName })
+                                    p.copy(recentClosed = p.recentClosed + names.associateWith { now })
+                                }
+                            },
+                            onMessage = { toast = it },
+                            onClose = { screen = TvScreen.HOME }
+                        )
+                        toast?.let { msg ->
+                            Text(
+                                msg, color = Color.White, fontSize = 12.sp,
+                                modifier = Modifier.align(Alignment.TopCenter).padding(top = 90.dp)
+                                    .liquidGlass(RoundedCornerShape(14.dp), strong = true).padding(horizontal = 14.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
                     TvScreen.WATCHLIST -> Box(Modifier.fillMaxSize()) {
                         BlurredWallpaperLayer()
                         BackHandler { screen = TvScreen.SETTINGS }
@@ -418,6 +527,8 @@ fun LauncherRootScreen(
                             installedApps = installedApps,
                             media = mediaState,
                             quickSettings = quickSettings,
+                            radio = radio,
+                            weather = weather,
                             iconPacks = iconPacks,
                             wallpaperFull = wallFull,
                             versionName = versionName,
@@ -467,6 +578,15 @@ fun LauncherRootScreen(
                             openNotificationAccess = { openAccess() },
                             requestStoragePermission = onRequestStoragePermission,
                             requestMicPermission = onRequestMicPermission,
+                            requestLocationPermission = onRequestLocationPermission,
+                            searchPlaces = { q -> weatherRepo.searchPlaces(q) },
+                            refreshWeather = { weatherRefresh++ },
+                            runSetup = { scope.launch { profileStore.updateState { copy(setupDone = false) } } },
+                            restartLauncher = onRestartLauncher,
+                            clearIconCache = {
+                                scope.launch(Dispatchers.IO) { iconRepo.clearAll() }
+                                onIconsMutated()
+                            },
                             createFolder = { namingFolder = true },
                             deleteFolder = { id -> update { p -> p.copy(folders = p.folders.filterNot { it.id == id }) } },
                             backup = {
@@ -502,7 +622,9 @@ fun LauncherRootScreen(
                             },
                             message = { toast = it }
                         )
-                        IosSettingsScreen(deps = deps, initialPage = settingsPage, onClose = { screen = TvScreen.HOME })
+                        key(permissionTick) {
+                            IosSettingsScreen(deps = deps, initialPage = settingsPage, onClose = { screen = TvScreen.HOME })
+                        }
                         toast?.let { msg ->
                             Box(Modifier.fillMaxSize().padding(bottom = 18.dp), contentAlignment = Alignment.BottomCenter) {
                                 Text(
@@ -525,24 +647,73 @@ fun LauncherRootScreen(
                     visible = showControlCenter,
                     enter = slideInHorizontally(tween(260)) { it } + fadeIn(tween(200)),
                     exit = slideOutHorizontally(tween(220)) { it } + fadeOut(tween(180)),
-                    modifier = Modifier.align(Alignment.CenterEnd)
+                    modifier = Modifier.align(Alignment.TopEnd)
                 ) {
                     ControlCenterPanel(
+                        profile = profile,
                         time = clock,
                         quickSettings = quickSettings,
+                        radio = radio,
                         onOpenLauncherSettings = { showControlCenter = false; settingsPage = SettingsPage.HOME_SCREEN; screen = TvScreen.SETTINGS },
-                        onOpenWallpapers = { showControlCenter = false; settingsPage = SettingsPage.WALLPAPERS; screen = TvScreen.SETTINGS },
+                        onOpenWifiPage = { showControlCenter = false; settingsPage = SettingsPage.WIFI; screen = TvScreen.SETTINGS },
+                        onOpenBluetoothPage = { showControlCenter = false; settingsPage = SettingsPage.BLUETOOTH; screen = TvScreen.SETTINGS },
                         onNextWallpaper = { rotateWallpaper(1) },
                         onOpenRecents = { showControlCenter = false; screen = TvScreen.RECENTS },
+                        onStartStandby = { showControlCenter = false; onEnterScreensaver() },
                         onMessage = { toast = it },
                         onClose = { showControlCenter = false },
-                        modifier = Modifier.padding(vertical = 20.dp, horizontal = 24.dp)
+                        modifier = Modifier.padding(top = 24.dp, end = 45.dp)
                     )
                 }
             }
 
             // ------------------------------------------------------------------ dialogs & overlays
             if (!screensaverActive) {
+                homeFolder?.let { folder ->
+                    val live = profile.folders.firstOrNull { it.id == folder.id } ?: folder
+                    val map = installedApps.associateBy { it.packageName }
+                    FolderOverlay(
+                        folder = live,
+                        apps = live.packages.mapNotNull { map[it] },
+                        profile = profile,
+                        onLaunch = { homeFolder = null; launch(it) },
+                        onAppOptions = { customizeApp = it },
+                        onClose = { homeFolder = null }
+                    )
+                }
+
+                if (loaded && !state.setupDone && screen == TvScreen.HOME) {
+                    SetupFlow(
+                        profile = profile,
+                        isDefaultLauncher = remember(resumeTick) { quickSettings.isDefaultLauncher() },
+                        hasUsageAccess = remember(resumeTick) { quickSettings.hasUsageAccess() },
+                        notificationAccessOn = remember(resumeTick) { mediaBridge.isNotificationListenerEnabled() },
+                        hasLocation = remember(resumeTick, permissionTick) { radio.hasLocationPermission() },
+                        onEditName = { editingName = true },
+                        update = { t -> update(t) },
+                        openUsageAccess = { quickSettings.openUsageAccessSettings().onFailure { toast = it.message } },
+                        openNotificationAccess = { openAccess() },
+                        requestLocation = onRequestLocationPermission,
+                        openDefaultHome = { quickSettings.openDefaultHomeSelector().onFailure { toast = it.message } },
+                        onFinish = { scope.launch { profileStore.updateState { copy(setupDone = true) } }; homeFocusTrigger++ }
+                    )
+                }
+
+                if (editingName) {
+                    TvKeyboardDialog(
+                        title = "Your name",
+                        initialValue = profile.name,
+                        onDismiss = { editingName = false },
+                        onConfirm = { v -> editingName = false; if (v.isNotBlank()) update { it.copy(name = v.trim()) } }
+                    )
+                }
+
+                pinFor?.let { action ->
+                    PinDialog("Enter your 4-digit PIN", "Kids Mode is on", onDismiss = { pinFor = null }) { pin ->
+                        if (pin == profile.kidsPin) { pinFor = null; action() } else toast = "Wrong PIN, try again"
+                    }
+                }
+
                 customizeApp?.let { target ->
                     val app = installedApps.firstOrNull { it.packageName == target.packageName } ?: target
                     TvAppCustomizationDialog(

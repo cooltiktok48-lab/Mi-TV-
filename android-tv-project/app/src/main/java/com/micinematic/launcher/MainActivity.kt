@@ -1,6 +1,7 @@
 package com.micinematic.launcher
 
 import android.Manifest
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.view.KeyEvent
@@ -38,6 +39,13 @@ class MainActivity : ComponentActivity() {
     private val appRefreshTick = mutableIntStateOf(0)
     private val resumeTick = mutableIntStateOf(0)
     private val mediaPermissionTick = mutableIntStateOf(0)
+    private val homePressTick = mutableIntStateOf(0)
+    private val permissionTick = mutableIntStateOf(0)
+
+    private val locationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            permissionTick.intValue++
+        }
 
     private val voiceListening = mutableStateOf(false)
     private val voicePartial = mutableStateOf("")
@@ -211,8 +219,33 @@ class MainActivity : ComponentActivity() {
                 onOverlayStateChanged = { active, closeFn ->
                     hasActiveOverlay = active
                     closeActiveOverlay = closeFn
+                },
+                homePressTick = homePressTick.intValue,
+                permissionTick = permissionTick.intValue,
+                onRequestLocationPermission = {
+                    val perms = mutableListOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+                    if (android.os.Build.VERSION.SDK_INT >= 31) {
+                        perms += "android.permission.BLUETOOTH_SCAN"
+                        perms += "android.permission.BLUETOOTH_CONNECT"
+                    }
+                    runCatching { locationPermissionLauncher.launch(perms.toTypedArray()) }
+                },
+                onRestartLauncher = {
+                    val again = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                    finish()
+                    startActivity(again)
+                    overridePendingTransition(0, 0)
                 }
             )
+        }
+    }
+
+    /** The Home button while the launcher is already open (or another app is in front). */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_HOME)) {
+            lastInteractionMs.longValue = System.currentTimeMillis()
+            homePressTick.intValue++
         }
     }
 

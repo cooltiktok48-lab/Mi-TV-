@@ -60,7 +60,7 @@ class IconRepository(private val context: Context) {
         result
     }
 
-    fun clearMemory() = memory.evictAll()
+    fun clearMemory() { memory.evictAll(); tileMemory.evictAll() }
 
     private fun memoryKey(app: InstalledTvApp, packPkg: String): String {
         val custom = app.customIconFilePath?.let { File(it).lastModified() } ?: 0L
@@ -117,6 +117,150 @@ class IconRepository(private val context: Context) {
         val bmp = rendered ?: return null
         runCatching { FileOutputStream(diskFile).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) } }
         return LoadedIcon(bmp, dominantColor(bmp, app.dominantColorHex.toInt()))
+    }
+
+    // ---------------------------------------------------------------- 5:3 tvOS tiles
+
+    private val tileMemory = object : LruCache<String, LoadedIcon>(24 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: LoadedIcon): Int = value.bitmap.byteCount
+    }
+    private val tileDiskDir = File(context.cacheDir, "tile_cache_v1").apply { mkdirs() }
+
+    private fun tileKey(app: InstalledTvApp, packPkg: String, style: String): String {
+        val custom = app.customIconFilePath?.let { File(it).lastModified() } ?: 0L
+        return "${app.packageName}/${app.activityName}|$packPkg|$style|$custom"
+    }
+
+    fun peekTile(app: InstalledTvApp, packPkg: String, style: String): LoadedIcon? =
+        tileMemory.get(tileKey(app, packPkg, style))
+
+    /**
+     * A 5:3 tile like the Apple TV / tvOS launcher: either the app's own TV banner (BANNER)
+     * or its icon centred on a tile in the icon's own colours (TVOS). Rendered once, cached.
+     */
+    suspend fun loadTile(app: InstalledTvApp, packPkg: String, style: String): LoadedIcon? = withContext(Dispatchers.IO) {
+        val key = tileKey(app, packPkg, style)
+        tileMemory.get(key)?.let { return@withContext it }
+        val result = runCatching { renderTileCached(app, packPkg, style, key) }.getOrNull()
+        if (result != null) tileMemory.put(key, result)
+        result
+    }
+
+    private suspend fun renderTileCached(app: InstalledTvApp, packPkg: String, style: String, key: String): LoadedIcon? {
+        val versionStamp = runCatching { pm.getPackageInfo(app.packageName, 0).lastUpdateTime }.getOrDefault(0L)
+        val disk = File(tileDiskDir, "${(key + "|" + versionStamp).hashCode()}.png")
+        if (disk.exists()) {
+            BitmapFactory.decodeFile(disk.absolutePath)?.let { return LoadedIcon(it, edgeAccent(it, app)) }
+        }
+        val bmp = renderTile(app, packPkg, style) ?: return null
+        runCatching { FileOutputStream(disk).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+        return LoadedIcon(bmp, edgeAccent(bmp, app))
+    }
+
+    private fun edgeAccent(b: Bitmap, app: InstalledTvApp): Int = dominantColor(b, app.dominantColorHex.toInt())
+
+    private suspend fun renderTile(app: InstalledTvApp, packPkg: String, style: String): Bitmap? {
+        val out = Bitmap.createBitmap(TILE_W, TILE_H, Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        // 1) The user's own picture: shown whole (5:3 pictures fill the tile).
+        app.customIconFilePath?.let { path ->
+            val src = BitmapFactory.decodeFile(path)
+            if (src != null) {
+                drawFit(c, src, cover = kotlin.math.abs(src.width.toFloat() / src.height - TILE_W.toFloat() / TILE_H) < 0.25f)
+                return out
+            }
+        }
+        val component = android.content.ComponentName(app.packageName, app.activityName)
+        // 2) Original style: the app's TV banner.
+        if (style == "BANNER" && packPkg.isBlank()) {
+            val banner = runCatching { pm.getActivityBanner(component) ?: pm.getApplicationBanner(app.packageName) }.getOrNull()
+            if (banner != null) {
+                val bb = renderDrawable(banner, TILE_W, TILE_H)
+                c.drawColor(dominantColor(bb, app.dominantColorHex.toInt()))
+                c.drawBitmap(bb, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG))
+                return out
+            }
+        }
+        // 3) tvOS style: icon (or icon-pack icon) centred on its own colour.
+        val packD = if (packPkg.isNotBlank()) packDrawable(packPkg, app) else null
+        val icon: Drawable? = packD ?: runCatching { pm.getActivityIcon(component) }.getOrNull()
+            ?: runCatching { pm.getApplicationIcon(app.packageName) }.getOrNull()
+        if (icon == null) {
+            val banner = runCatching { pm.getActivityBanner(component) ?: pm.getApplicationBanner(app.packageName) }.getOrNull()
+                ?: return null
+            c.drawBitmap(renderDrawable(banner, TILE_W, TILE_H), 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG))
+            return out
+        }
+        if (icon is AdaptiveIconDrawable && packD == null) {
+            // Background layer stretched over the whole tile, foreground centred.
+            val bg = icon.background
+            if (bg != null) {
+                val side = TILE_W * 3 / 2
+                bg.setBounds((TILE_W - side) / 2, (TILE_H - side) / 2, (TILE_W + side) / 2, (TILE_H + side) / 2)
+                bg.draw(c)
+            } else c.drawColor(android.graphics.Color.WHITE)
+            icon.foreground?.let { fg ->
+                val side = (TILE_H * 1.45f).toInt()
+                fg.setBounds((TILE_W - side) / 2, (TILE_H - side) / 2, (TILE_W + side) / 2, (TILE_H + side) / 2)
+                fg.draw(c)
+            }
+            return out
+        }
+        val glyph = renderDrawable(icon, ICON_GLYPH, ICON_GLYPH)
+        val opaque = isMostlyOpaqueEdges(glyph)
+        val accent = dominantColor(glyph, app.dominantColorHex.toInt())
+        val top = blend(accent, android.graphics.Color.WHITE, 0.10f)
+        val bottom = blend(accent, android.graphics.Color.BLACK, 0.38f)
+        c.drawRect(0f, 0f, TILE_W.toFloat(), TILE_H.toFloat(), Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(0f, 0f, 0f, TILE_H.toFloat(), top, bottom, Shader.TileMode.CLAMP)
+        })
+        val side = if (opaque) TILE_H * 0.62f else TILE_H * 0.66f
+        val l = (TILE_W - side) / 2f
+        val t = (TILE_H - side) / 2f
+        val dst = RectF(l, t, l + side, t + side)
+        if (opaque) {
+            // Square icons with their own background get rounded corners and a soft shadow.
+            val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x40000000 }
+            c.drawRoundRect(RectF(dst.left, dst.top + 4f, dst.right, dst.bottom + 4f), side * 0.22f, side * 0.22f, shadow)
+            val save = c.save()
+            val path = android.graphics.Path().apply { addRoundRect(dst, side * 0.22f, side * 0.22f, android.graphics.Path.Direction.CW) }
+            c.clipPath(path)
+            c.drawBitmap(glyph, null, dst, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+            c.restoreToCount(save)
+        } else {
+            c.drawBitmap(glyph, null, dst, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+        }
+        return out
+    }
+
+    private fun renderDrawable(d: Drawable, w: Int, h: Int): Bitmap {
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val iw = d.intrinsicWidth.takeIf { it > 0 } ?: w
+        val ih = d.intrinsicHeight.takeIf { it > 0 } ?: h
+        val scale = minOf(w.toFloat() / iw, h.toFloat() / ih)
+        val dw = (iw * scale).toInt()
+        val dh = (ih * scale).toInt()
+        d.setBounds((w - dw) / 2, (h - dh) / 2, (w - dw) / 2 + dw, (h - dh) / 2 + dh)
+        d.draw(c)
+        return bmp
+    }
+
+    private fun drawFit(c: Canvas, src: Bitmap, cover: Boolean) {
+        val sw = src.width.toFloat(); val sh = src.height.toFloat()
+        val scale = if (cover) maxOf(TILE_W / sw, TILE_H / sh) else minOf(TILE_W / sw, TILE_H / sh)
+        val dw = sw * scale; val dh = sh * scale
+        if (!cover) c.drawColor(dominantColor(src, 0xFF2C2C2E.toInt()))
+        c.drawBitmap(src, null, RectF((TILE_W - dw) / 2f, (TILE_H - dh) / 2f, (TILE_W + dw) / 2f, (TILE_H + dh) / 2f), Paint(Paint.FILTER_BITMAP_FLAG))
+    }
+
+    fun clearTiles() = tileMemory.evictAll()
+
+    /** Forgets every rendered icon and tile (memory and disk); they are made again on demand. */
+    fun clearAll() {
+        memory.evictAll(); tileMemory.evictAll()
+        runCatching { diskDir.listFiles()?.forEach { it.delete() } }
+        runCatching { tileDiskDir.listFiles()?.forEach { it.delete() } }
     }
 
     // ---------------------------------------------------------------- icon packs
@@ -267,6 +411,9 @@ class IconRepository(private val context: Context) {
 
     companion object {
         const val SIZE = 192
+        const val TILE_W = 320
+        const val TILE_H = 192
+        private const val ICON_GLYPH = 160
 
         fun blend(a: Int, b: Int, t: Float): Int {
             val ar = (a shr 16) and 0xFF; val ag = (a shr 8) and 0xFF; val ab = a and 0xFF
