@@ -70,7 +70,7 @@ fun SetupFlow(
                     0 -> {
                         Text("Welcome", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
                         Text("Press the center button to get started.", color = Color(0xCCFFFFFF), fontSize = 14.sp, textAlign = TextAlign.Center)
-                        SetupButton("Your name: ${profile.name}", Icons.Rounded.Badge, Modifier, onEditName)
+                        SetupButton("Your name: ${profile.name}", Icons.Rounded.Badge, Modifier, onClick = onEditName)
                         SetupButton("Continue", Icons.Rounded.ArrowForward, Modifier.focusRequester(first), primary = true) { step = 1 }
                     }
                     1 -> {

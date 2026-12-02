@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -230,7 +231,7 @@ private fun SquareTile(icon: ImageVector, title: String, modifier: Modifier = Mo
                 if (focused) Brush.verticalGradient(listOf(Color.White, Color.White))
                 else Brush.verticalGradient(listOf(Color(0x33FFFFFF), Color(0x1CFFFFFF)))
             )
-            .combinedClickable(onClick = onClick)
+            .clickable(onClick = onClick)
             .padding(6.dp)
     ) {
         Icon(icon, null, tint = fg, modifier = Modifier.size(24.dp))
@@ -258,7 +259,7 @@ private fun VolumeSlider(vol: Int, maxVol: Int, onStep: (Int) -> Unit) {
             }
             .clip(shape)
             .background(if (focused) Color.White else Color(0x33FFFFFF))
-            .combinedClickable(onClick = { onStep(1) })
+            .clickable(onClick = { onStep(1) })
             .padding(horizontal = 14.dp)
     ) {
         val fg = if (focused) Color(0xFF111111) else Color.White
