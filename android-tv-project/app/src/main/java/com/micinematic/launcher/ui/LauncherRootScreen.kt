@@ -622,9 +622,8 @@ fun LauncherRootScreen(
                             },
                             message = { toast = it }
                         )
-                        key(permissionTick) {
-                            IosSettingsScreen(deps = deps, initialPage = settingsPage, onClose = { screen = TvScreen.HOME })
-                        }
+                        // permissionTick is read so the page re-checks Location right after it's granted.
+                        if (permissionTick >= 0) IosSettingsScreen(deps = deps, initialPage = settingsPage, onClose = { screen = TvScreen.HOME })
                         toast?.let { msg ->
                             Box(Modifier.fillMaxSize().padding(bottom = 18.dp), contentAlignment = Alignment.BottomCenter) {
                                 Text(
