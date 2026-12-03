@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit
 
 @Serializable
 enum class WallpaperCollection {
-    CINEMA, FAMILY, FESTIVAL, MUSIC, CUSTOM, EMOJI
+    CINEMA, FAMILY, FESTIVAL, MUSIC, CUSTOM, EMOJI, GRADIENT, ONLINE
 }
 
 @Serializable
@@ -93,25 +93,9 @@ class DailyWallpaperWorker(
     params: WorkerParameters
 ) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result {
+        // Follows the wallpaper type chosen in Settings (online pictures, emoji, gradients, saved).
         val store = ProfileStore(applicationContext)
-        val repo = WallpaperRepository(applicationContext)
-        val state = store.readSnapshot()
-        val activeProfile = state.activeProfile()
-        val (nextWp, nextCatIdx) = repo.pickBalancedNextWallpaper(
-            allWallpapers = state.wallpapers,
-            enabledCollections = activeProfile.rotationCollections,
-            currentId = activeProfile.activeWallpaperId,
-            lastCategoryIndex = activeProfile.lastRotationCategoryIndex
-        )
-        if (nextWp != null) {
-            store.updateActiveProfile {
-                copy(
-                    activeWallpaperId = nextWp.id,
-                    lastRotationCategoryIndex = nextCatIdx,
-                    lastRotatedAtEpochMs = System.currentTimeMillis()
-                )
-            }
-        }
+        WallpaperActions.refresh(applicationContext, store)
         return Result.success()
     }
 }

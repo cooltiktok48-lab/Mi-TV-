@@ -121,10 +121,10 @@ class IconRepository(private val context: Context) {
 
     // ---------------------------------------------------------------- 5:3 tvOS tiles
 
-    private val tileMemory = object : LruCache<String, LoadedIcon>(24 * 1024 * 1024) {
+    private val tileMemory = object : LruCache<String, LoadedIcon>(48 * 1024 * 1024) {
         override fun sizeOf(key: String, value: LoadedIcon): Int = value.bitmap.byteCount
     }
-    private val tileDiskDir = File(context.cacheDir, "tile_cache_v1").apply { mkdirs() }
+    private val tileDiskDir = File(context.cacheDir, "tile_cache_v2").apply { mkdirs() }
 
     private fun tileKey(app: InstalledTvApp, packPkg: String, style: String): String {
         val custom = app.customIconFilePath?.let { File(it).lastModified() } ?: 0L
@@ -159,10 +159,16 @@ class IconRepository(private val context: Context) {
 
     private fun edgeAccent(b: Bitmap, app: InstalledTvApp): Int = dominantColor(b, app.dominantColorHex.toInt())
 
+    /**
+     * Apple-TV-4K-style 5:3 tile, made on the TV from the app's own art:
+     *  - the user's custom picture, if they chose one;
+     *  - the app's TV banner when it is a real full-colour banner (or always, with "Original");
+     *  - otherwise the app's logo centred on a background made from the logo's own colours
+     *    (Palette), with a soft top gloss. Corners are rounded by the UI.
+     */
     private suspend fun renderTile(app: InstalledTvApp, packPkg: String, style: String): Bitmap? {
         val out = Bitmap.createBitmap(TILE_W, TILE_H, Bitmap.Config.ARGB_8888)
         val c = Canvas(out)
-        // 1) The user's own picture: shown whole (5:3 pictures fill the tile).
         app.customIconFilePath?.let { path ->
             val src = BitmapFactory.decodeFile(path)
             if (src != null) {
@@ -171,66 +177,135 @@ class IconRepository(private val context: Context) {
             }
         }
         val component = android.content.ComponentName(app.packageName, app.activityName)
-        // 2) Original style: the app's TV banner.
-        if (style == "BANNER" && packPkg.isBlank()) {
-            val banner = runCatching { pm.getActivityBanner(component) ?: pm.getApplicationBanner(app.packageName) }.getOrNull()
-            if (banner != null) {
-                val bb = renderDrawable(banner, TILE_W, TILE_H)
-                c.drawColor(dominantColor(bb, app.dominantColorHex.toInt()))
-                c.drawBitmap(bb, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG))
+        val banner = if (packPkg.isBlank()) runCatching { pm.getActivityBanner(component) ?: pm.getApplicationBanner(app.packageName) }.getOrNull() else null
+        if (banner != null) {
+            val bb = renderDrawable(banner, TILE_W, TILE_H)
+            if (style == "BANNER" || isGoodBanner(banner, bb)) {
+                // Cover-crop the 16:9 banner to 5:3 so it fills the tile edge to edge.
+                c.drawColor(edgeColor(bb) ?: dominantColor(bb, app.dominantColorHex.toInt()))
+                val iw = banner.intrinsicWidth.coerceAtLeast(1); val ih = banner.intrinsicHeight.coerceAtLeast(1)
+                val scale = maxOf(TILE_W.toFloat() / iw, TILE_H.toFloat() / ih)
+                val dw = (iw * scale).toInt(); val dh = (ih * scale).toInt()
+                val save = c.save()
+                banner.setBounds((TILE_W - dw) / 2, (TILE_H - dh) / 2, (TILE_W + dw) / 2, (TILE_H + dh) / 2)
+                banner.draw(c)
+                c.restoreToCount(save)
+                drawGloss(c, 0.6f)
                 return out
             }
         }
-        // 3) tvOS style: icon (or icon-pack icon) centred on its own colour.
         val packD = if (packPkg.isNotBlank()) packDrawable(packPkg, app) else null
-        val icon: Drawable? = packD ?: runCatching { pm.getActivityIcon(component) }.getOrNull()
+        val icon: Drawable = packD ?: runCatching { pm.getActivityIcon(component) }.getOrNull()
             ?: runCatching { pm.getApplicationIcon(app.packageName) }.getOrNull()
-        if (icon == null) {
-            val banner = runCatching { pm.getActivityBanner(component) ?: pm.getApplicationBanner(app.packageName) }.getOrNull()
-                ?: return null
-            c.drawBitmap(renderDrawable(banner, TILE_W, TILE_H), 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG))
-            return out
-        }
+            ?: banner ?: return null
+
         if (icon is AdaptiveIconDrawable && packD == null) {
-            // Background layer stretched over the whole tile, foreground centred.
-            val bg = icon.background
-            if (bg != null) {
-                val side = TILE_W * 3 / 2
-                bg.setBounds((TILE_W - side) / 2, (TILE_H - side) / 2, (TILE_W + side) / 2, (TILE_H + side) / 2)
-                bg.draw(c)
-            } else c.drawColor(android.graphics.Color.WHITE)
+            // Adaptive icon: its background layer is the brand colour; the logo (foreground) is
+            // drawn at about 62% of the tile height, like Apple TV app tiles.
+            val bgLayer = icon.background
+            val bgBmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+            if (bgLayer != null) { bgLayer.setBounds(-16, -16, 80, 80); bgLayer.draw(Canvas(bgBmp)) } else bgBmp.eraseColor(android.graphics.Color.WHITE)
+            val flat = isFlat(bgBmp)
+            if (flat != null) {
+                paintGradient(c, flat)
+            } else if (bgLayer != null) {
+                val side = (TILE_W * 1.1f).toInt()
+                bgLayer.setBounds((TILE_W - side) / 2, (TILE_H - side) / 2, (TILE_W + side) / 2, (TILE_H + side) / 2)
+                bgLayer.draw(c)
+            }
             icon.foreground?.let { fg ->
-                val side = (TILE_H * 1.45f).toInt()
+                val side = (TILE_H * 0.62f * 1.5f).toInt() // 72dp visible of 108dp
                 fg.setBounds((TILE_W - side) / 2, (TILE_H - side) / 2, (TILE_W + side) / 2, (TILE_H + side) / 2)
                 fg.draw(c)
             }
+            drawGloss(c, 1f)
             return out
         }
+
         val glyph = renderDrawable(icon, ICON_GLYPH, ICON_GLYPH)
         val opaque = isMostlyOpaqueEdges(glyph)
-        val accent = dominantColor(glyph, app.dominantColorHex.toInt())
-        val top = blend(accent, android.graphics.Color.WHITE, 0.10f)
-        val bottom = blend(accent, android.graphics.Color.BLACK, 0.38f)
-        c.drawRect(0f, 0f, TILE_W.toFloat(), TILE_H.toFloat(), Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val edge = if (opaque) edgeColor(glyph) else null
+        if (edge != null) {
+            // Square icon with a plain background: extend that background over the whole tile
+            // so the logo sits on it seamlessly.
+            paintGradient(c, edge)
+            val side = TILE_H * 0.86f
+            val l = (TILE_W - side) / 2f; val t = (TILE_H - side) / 2f
+            c.drawBitmap(glyph, null, RectF(l, t, l + side, t + side), Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+        } else {
+            val bg = paletteColor(glyph, app.dominantColorHex.toInt())
+            paintGradient(c, bg)
+            val side = if (opaque) TILE_H * 0.6f else TILE_H * 0.64f
+            val l = (TILE_W - side) / 2f; val t = (TILE_H - side) / 2f
+            val dst = RectF(l, t, l + side, t + side)
+            if (opaque) {
+                val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x40000000 }
+                c.drawRoundRect(RectF(dst.left, dst.top + 5f, dst.right, dst.bottom + 5f), side * 0.22f, side * 0.22f, shadow)
+                val save = c.save()
+                c.clipPath(android.graphics.Path().apply { addRoundRect(dst, side * 0.22f, side * 0.22f, android.graphics.Path.Direction.CW) })
+                c.drawBitmap(glyph, null, dst, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+                c.restoreToCount(save)
+            } else {
+                c.drawBitmap(glyph, null, dst, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+            }
+        }
+        drawGloss(c, 1f)
+        return out
+    }
+
+    /** A banner is "good" when it's a wide, mostly opaque, real-resolution picture. */
+    private fun isGoodBanner(d: Drawable, rendered: Bitmap): Boolean {
+        val iw = d.intrinsicWidth; val ih = d.intrinsicHeight
+        if (iw <= 0 || ih <= 0) return false
+        val aspect = iw.toFloat() / ih
+        if (aspect < 1.45f || aspect > 2.1f || iw < 200) return false
+        val small = Bitmap.createScaledBitmap(rendered, 32, 19, true)
+        var opaque = 0
+        for (y in 0 until 19) for (x in 0 until 32) if ((small.getPixel(x, y) ushr 24) > 220) opaque++
+        return opaque > 32 * 19 * 0.9
+    }
+
+    /** The colour of a flat background (corners and edges all the same), or null. */
+    private fun edgeColor(b: Bitmap): Int? {
+        val pts = listOf(
+            3 to 3, b.width / 2 to 2, b.width - 4 to 3, 2 to b.height / 2, b.width - 3 to b.height / 2,
+            3 to b.height - 4, b.width / 2 to b.height - 3, b.width - 4 to b.height - 4
+        )
+        val cols = pts.map { (x, y) -> b.getPixel(x.coerceIn(0, b.width - 1), y.coerceIn(0, b.height - 1)) }
+        if (cols.any { (it ushr 24) < 230 }) return null
+        val r = cols.map { (it shr 16) and 0xFF }; val g = cols.map { (it shr 8) and 0xFF }; val bl = cols.map { it and 0xFF }
+        val spread = (r.max() - r.min()) + (g.max() - g.min()) + (bl.max() - bl.min())
+        if (spread > 36) return null
+        return (0xFF shl 24) or (r.average().toInt() shl 16) or (g.average().toInt() shl 8) or bl.average().toInt()
+    }
+
+    private fun isFlat(b: Bitmap): Int? = edgeColor(b)
+
+    /** Background colour from the logo's own palette: vibrant, then dominant. */
+    private fun paletteColor(glyph: Bitmap, fallback: Int): Int {
+        val pal = runCatching { androidx.palette.graphics.Palette.from(glyph).maximumColorCount(16).generate() }.getOrNull()
+        val sw = pal?.vibrantSwatch ?: pal?.darkVibrantSwatch ?: pal?.dominantSwatch ?: pal?.mutedSwatch
+        return sw?.rgb?.let { it or (0xFF shl 24) } ?: (dominantColor(glyph, fallback))
+    }
+
+    /** Vertical gradient around one colour: a touch lighter at the top, deeper at the bottom. */
+    private fun paintGradient(c: Canvas, color: Int) {
+        val top = blend(color, android.graphics.Color.WHITE, 0.10f)
+        val bottom = blend(color, android.graphics.Color.BLACK, 0.22f)
+        c.drawRect(0f, 0f, TILE_W.toFloat(), TILE_H.toFloat(), Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
             shader = LinearGradient(0f, 0f, 0f, TILE_H.toFloat(), top, bottom, Shader.TileMode.CLAMP)
         })
-        val side = if (opaque) TILE_H * 0.62f else TILE_H * 0.66f
-        val l = (TILE_W - side) / 2f
-        val t = (TILE_H - side) / 2f
-        val dst = RectF(l, t, l + side, t + side)
-        if (opaque) {
-            // Square icons with their own background get rounded corners and a soft shadow.
-            val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x40000000 }
-            c.drawRoundRect(RectF(dst.left, dst.top + 4f, dst.right, dst.bottom + 4f), side * 0.22f, side * 0.22f, shadow)
-            val save = c.save()
-            val path = android.graphics.Path().apply { addRoundRect(dst, side * 0.22f, side * 0.22f, android.graphics.Path.Direction.CW) }
-            c.clipPath(path)
-            c.drawBitmap(glyph, null, dst, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
-            c.restoreToCount(save)
-        } else {
-            c.drawBitmap(glyph, null, dst, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
-        }
-        return out
+    }
+
+    /** Subtle glass gloss over the top of the tile. */
+    private fun drawGloss(c: Canvas, strength: Float) {
+        val a = (0x2E * strength).toInt()
+        c.drawRect(0f, 0f, TILE_W.toFloat(), TILE_H * 0.5f, Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
+            shader = LinearGradient(0f, 0f, 0f, TILE_H * 0.5f, (a shl 24) or 0xFFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP)
+        })
+        c.drawRect(0f, TILE_H * 0.7f, TILE_W.toFloat(), TILE_H.toFloat(), Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
+            shader = LinearGradient(0f, TILE_H * 0.7f, 0f, TILE_H.toFloat(), 0x00000000, ((0x18 * strength).toInt() shl 24), Shader.TileMode.CLAMP)
+        })
     }
 
     private fun renderDrawable(d: Drawable, w: Int, h: Int): Bitmap {
@@ -411,9 +486,9 @@ class IconRepository(private val context: Context) {
 
     companion object {
         const val SIZE = 192
-        const val TILE_W = 320
-        const val TILE_H = 192
-        private const val ICON_GLYPH = 160
+        const val TILE_W = 420
+        const val TILE_H = 252
+        private const val ICON_GLYPH = 192
 
         fun blend(a: Int, b: Int, t: Float): Int {
             val ar = (a shr 16) and 0xFF; val ag = (a shr 8) and 0xFF; val ab = a and 0xFF

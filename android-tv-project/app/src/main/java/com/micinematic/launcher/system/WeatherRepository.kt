@@ -21,7 +21,15 @@ data class WeatherNow(
     /** Local wall-clock times at the place, e.g. "06:34". */
     val sunrise: String,
     val sunset: String,
-    val fetchedAtMs: Long
+    val fetchedAtMs: Long,
+    val feelsC: Double? = null,
+    val humidity: Int? = null,
+    val windKmh: Double? = null,
+    val rainChance: Int? = null,
+    val uvMax: Double? = null,
+    val aqi: Int? = null,
+    val hourly: List<HourPoint> = emptyList(),
+    val daily: List<DayPoint> = emptyList()
 ) {
     fun temp(fahrenheit: Boolean): String = fmt(tempC, fahrenheit)
     fun high(fahrenheit: Boolean): String = fmt(highC, fahrenheit)
@@ -56,6 +64,14 @@ data class WeatherNow(
     }.getOrDefault(hhmm)
 }
 
+/** One hour of the forecast; [hour] is a 12-hour label like "4 PM" (or "Now"). */
+data class HourPoint(val hour: String, val tempC: Double, val code: Int, val isDay: Boolean, val rain: Int)
+
+/** One day of the forecast; [day] is "Today" or a short weekday. */
+data class DayPoint(val day: String, val code: Int, val minC: Double, val maxC: Double, val rain: Int)
+
+fun fmtTemp(c: Double, f: Boolean): String = if (f) "${Math.round(c * 9.0 / 5.0 + 32.0)}°" else "${Math.round(c)}°"
+
 data class PlaceResult(val name: String, val detail: String, val lat: Double, val lon: Double)
 
 /**
@@ -74,9 +90,17 @@ class WeatherRepository(private val context: Context) {
     suspend fun fetch(place: String, lat: Double, lon: Double): Result<WeatherNow> = withContext(Dispatchers.IO) {
         runCatching {
             val url = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
-                "&current=temperature_2m,weather_code,is_day" +
-                "&daily=temperature_2m_max,temperature_2m_min,sunrise,sunset&timezone=auto&forecast_days=1"
-            val body = httpGet(url)
+                "&current=temperature_2m,weather_code,is_day,apparent_temperature,relative_humidity_2m,wind_speed_10m" +
+                "&hourly=temperature_2m,weather_code,is_day,precipitation_probability" +
+                "&daily=temperature_2m_max,temperature_2m_min,sunrise,sunset,weather_code,precipitation_probability_max,uv_index_max" +
+                "&timezone=auto&forecast_days=6"
+            var body = httpGet(url)
+            // Air quality is a separate free Open-Meteo service; the card works without it.
+            runCatching {
+                val aq = JSONObject(httpGet("https://air-quality-api.open-meteo.com/v1/air-quality?latitude=$lat&longitude=$lon&current=us_aqi"))
+                val v = aq.optJSONObject("current")?.optInt("us_aqi", -1) ?: -1
+                if (v >= 0) body = JSONObject(body).put("x_aqi", v).toString()
+            }
             val now = System.currentTimeMillis()
             val parsed = parseForecast(JSONObject(body), place, now)
             prefs.edit().putString(cacheKey(lat, lon), body).putString("place", place).putLong("at", now).apply()
@@ -101,6 +125,39 @@ class WeatherRepository(private val context: Context) {
         val cur = o.getJSONObject("current")
         val daily = o.getJSONObject("daily")
         fun first(name: String) = daily.getJSONArray(name)
+        val days = mutableListOf<DayPoint>()
+        val dTimes = daily.optJSONArray("time")
+        val dCodes = daily.optJSONArray("weather_code")
+        val dRain = daily.optJSONArray("precipitation_probability_max")
+        if (dTimes != null && dCodes != null) {
+            val inFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            val outFmt = SimpleDateFormat("EEE", Locale.US)
+            for (i in 0 until dTimes.length()) {
+                val label = if (i == 0) "Today" else runCatching { outFmt.format(inFmt.parse(dTimes.getString(i))!!) }.getOrDefault("")
+                days += DayPoint(label, dCodes.optInt(i, -1), first("temperature_2m_min").optDouble(i), first("temperature_2m_max").optDouble(i), dRain?.optInt(i, 0) ?: 0)
+            }
+        }
+        val hours = mutableListOf<HourPoint>()
+        o.optJSONObject("hourly")?.let { h ->
+            val times = h.optJSONArray("time")
+            val curTime = cur.optString("time")
+            if (times != null) {
+                var start = 0
+                for (i in 0 until times.length()) if (times.getString(i) <= curTime) start = i
+                val hhFmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm", Locale.US)
+                val outFmt = SimpleDateFormat("h a", Locale.US)
+                for (i in start until minOf(times.length(), start + 12)) {
+                    val label = if (i == start) "Now" else runCatching { outFmt.format(hhFmt.parse(times.getString(i))!!) }.getOrDefault("")
+                    hours += HourPoint(
+                        label,
+                        h.getJSONArray("temperature_2m").optDouble(i),
+                        h.getJSONArray("weather_code").optInt(i, -1),
+                        h.optJSONArray("is_day")?.optInt(i, 1) == 1,
+                        h.optJSONArray("precipitation_probability")?.optInt(i, 0) ?: 0
+                    )
+                }
+            }
+        }
         return WeatherNow(
             place = place,
             tempC = cur.getDouble("temperature_2m"),
@@ -110,7 +167,15 @@ class WeatherRepository(private val context: Context) {
             lowC = first("temperature_2m_min").getDouble(0),
             sunrise = first("sunrise").getString(0).substringAfter('T'),
             sunset = first("sunset").getString(0).substringAfter('T'),
-            fetchedAtMs = at
+            fetchedAtMs = at,
+            feelsC = if (cur.has("apparent_temperature")) cur.optDouble("apparent_temperature") else null,
+            humidity = if (cur.has("relative_humidity_2m")) cur.optInt("relative_humidity_2m") else null,
+            windKmh = if (cur.has("wind_speed_10m")) cur.optDouble("wind_speed_10m") else null,
+            rainChance = daily.optJSONArray("precipitation_probability_max")?.optInt(0),
+            uvMax = daily.optJSONArray("uv_index_max")?.optDouble(0),
+            aqi = if (o.has("x_aqi")) o.optInt("x_aqi") else null,
+            hourly = hours,
+            daily = days
         )
     }
 

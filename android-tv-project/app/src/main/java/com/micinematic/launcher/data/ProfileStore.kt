@@ -4,8 +4,11 @@ import android.content.Context
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -13,79 +16,29 @@ import kotlinx.serialization.json.Json
 
 private val Context.launcherDataStore by preferencesDataStore(name = "mi_cinematic_profiles_v4")
 
+/**
+ * Built-in wallpapers are made on the TV at its full screen resolution (no low-res pictures
+ * are bundled). Online wallpapers (Settings > Wallpaper) are downloaded at 1920x1080 or more.
+ */
 fun defaultBundledWallpapers(): List<LocalWallpaperEntry> = listOf(
-    LocalWallpaperEntry(
-        id = "builtin_shri_ram_sita",
-        uriString = "file:///android_asset/wallpapers/wallpaper_shri_ram_sita.jpg",
-        title = "॥ श्री राम ॥ · Ram & Sita Sunset",
-        collection = WallpaperCollection.CINEMA,
-        favorite = true,
-        accentHex = 0xFFD97706L, // Golden Sunset Amber
-        clockAnchor = "AUTO"
-    ),
-    LocalWallpaperEntry(
-        id = "builtin_ramayana_epic",
-        uriString = "file:///android_asset/wallpapers/wallpaper_ramayana_epic.jpg",
-        title = "Ramayana Sunrise Crest",
-        collection = WallpaperCollection.CINEMA,
-        favorite = true,
-        accentHex = 0xFFD97706L,
-        clockAnchor = "AUTO"
-    ),
-    LocalWallpaperEntry(
-        id = "builtin_doomsday_epic",
-        uriString = "file:///android_asset/wallpapers/wallpaper_doomsday_epic.jpg",
-        title = "Doomsday Cosmic Horizon",
-        collection = WallpaperCollection.CINEMA,
-        favorite = true,
-        accentHex = 0xFF10B981L,
-        clockAnchor = "AUTO"
-    ),
-    LocalWallpaperEntry(
-        id = "builtin_cinema_noir",
-        uriString = "file:///android_asset/wallpapers/wallpaper_cinema_noir.jpg",
-        title = "Midnight Fjord Pavilion",
-        collection = WallpaperCollection.CINEMA,
-        favorite = true,
-        accentHex = 0xFF3B82F6L,
-        clockAnchor = "AUTO"
-    ),
-    LocalWallpaperEntry(
-        id = "builtin_alpine_dusk",
-        uriString = "file:///android_asset/wallpapers/wallpaper_alpine_dusk.jpg",
-        title = "Obsidian Alpine Reflection",
-        collection = WallpaperCollection.CINEMA,
-        favorite = true,
-        accentHex = 0xFF0EA5E9L,
-        clockAnchor = "AUTO"
-    ),
-    LocalWallpaperEntry(
-        id = "builtin_festival_lanterns",
-        uriString = "file:///android_asset/wallpapers/wallpaper_festival_lanterns.jpg",
-        title = "Heritage Courtyard Lanterns",
-        collection = WallpaperCollection.FESTIVAL,
-        favorite = false,
-        accentHex = 0xFFF59E0BL,
-        clockAnchor = "AUTO"
-    ),
-    LocalWallpaperEntry(
-        id = "builtin_music_vinyl",
-        uriString = "file:///android_asset/wallpapers/wallpaper_music_vinyl.jpg",
-        title = "Sapphire Vinyl Studio",
-        collection = WallpaperCollection.MUSIC,
-        favorite = true,
-        accentHex = 0xFF6366F1L,
-        clockAnchor = "AUTO"
-    ),
-    LocalWallpaperEntry(
-        id = "builtin_family_golden",
-        uriString = "file:///android_asset/wallpapers/wallpaper_family_golden.jpg",
-        title = "Twilight Shoreline Walk",
-        collection = WallpaperCollection.FAMILY,
-        favorite = false,
-        accentHex = 0xFFEC4899L,
-        clockAnchor = "AUTO"
-    )
+    LocalWallpaperEntry("gen_aurora", "gradient:FF0B1026|FF1E3A8A|FF7C3AED", "Aurora", WallpaperCollection.GRADIENT, accentHex = 0xFF7C3AEDL, clockAnchor = "AUTO"),
+    LocalWallpaperEntry("gen_dusk", "gradient:FF1F1147|FFB4236B|FFF59E0B", "Dusk", WallpaperCollection.GRADIENT, accentHex = 0xFFF59E0BL, clockAnchor = "AUTO"),
+    LocalWallpaperEntry("gen_ocean", "gradient:FF031A2F|FF075985|FF22D3EE", "Ocean", WallpaperCollection.GRADIENT, accentHex = 0xFF22D3EEL, clockAnchor = "AUTO"),
+    LocalWallpaperEntry("gen_forest", "gradient:FF06140E|FF14532D|FF65A30D", "Forest", WallpaperCollection.GRADIENT, accentHex = 0xFF65A30DL, clockAnchor = "AUTO"),
+    LocalWallpaperEntry("gen_graphite", "gradient:FF050505|FF1F2937|FF4B5563", "Graphite", WallpaperCollection.GRADIENT, accentHex = 0xFF9CA3AFL, clockAnchor = "AUTO"),
+    LocalWallpaperEntry("gen_hearts", "emoji:❤️|ff8ed1fc|ff5aa9e6", "Hearts", WallpaperCollection.EMOJI, accentHex = 0xFFEF4444L, clockAnchor = "AUTO")
+)
+
+/** One Control Center tile: [id] from CcTiles, [size] SMALL (round), MEDIUM (pill), LARGE (square). */
+@Serializable
+data class CcTileConfig(val id: String, val size: String = "MEDIUM")
+
+fun defaultCcTiles(): List<CcTileConfig> = listOf(
+    CcTileConfig("WIFI"), CcTileConfig("BLUETOOTH"),
+    CcTileConfig("SETTINGS"), CcTileConfig("WALLPAPER"),
+    CcTileConfig("RECENTS"), CcTileConfig("CAST"),
+    CcTileConfig("VOLUME", "WIDE"),
+    CcTileConfig("STANDBY", "SMALL"), CcTileConfig("DARK_MODE", "SMALL"), CcTileConfig("MUTE", "SMALL"), CcTileConfig("CLEAN", "SMALL")
 )
 
 @Serializable
@@ -136,7 +89,7 @@ data class LauncherProfileConfig(
     val recentPackages: List<String> = emptyList(),
     val folders: List<FolderRecord> = emptyList(),
     val watchlist: List<WatchlistRecord> = emptyList(),
-    val activeWallpaperId: String = "builtin_shri_ram_sita",
+    val activeWallpaperId: String = "gen_aurora",
     val rotationHours: Long = 24L,
     val rotationCollections: Set<WallpaperCollection> = WallpaperCollection.entries.toSet(),
     val lastRotationCategoryIndex: Int = 0,
@@ -251,7 +204,27 @@ data class LauncherProfileConfig(
     // kids mode
     val kidsMode: Boolean = false,
     val kidsPin: String = "",
-    val kidsAllowed: List<String> = emptyList()
+    val kidsAllowed: List<String> = emptyList(),
+    // ---- Phase 4 ----
+    /** ONLINE (new pictures from [wallpaperSource]), EMOJI, GRADIENT or SAVED (rotate saved ones). */
+    val wallpaperMode: String = "ONLINE",
+    /** OnlineSource name. */
+    val wallpaperSource: String = "WALLHAVEN",
+    /** Custom topic for online wallpapers, e.g. "doomsday". Blank = the source's best pictures. */
+    val wallpaperTopic: String = "",
+    /** 4K (prefer 3840 wide when the source has it) or HD (1920x1080 minimum). */
+    val wallpaperQuality: String = "HD",
+    /** Control Center tiles, in order, with their size. */
+    val ccTiles: List<CcTileConfig> = defaultCcTiles(),
+    /** Dynamic island at the top left (weather, new wallpaper, app shortcuts). */
+    val islandVisible: Boolean = true,
+    /** Apps on the island; empty = the three most recent apps. */
+    val islandPackages: List<String> = emptyList(),
+    val islandShowWeather: Boolean = true,
+    /** Row of recently opened apps under the dock. */
+    val showRecentsRow: Boolean = true,
+    /** Order of apps in the Home rows under the dock (packages); others follow A-Z. */
+    val homeOrder: List<String> = emptyList()
 )
 
 @Serializable
@@ -272,15 +245,27 @@ class ProfileStore(private val context: Context) {
     private val key = stringPreferencesKey("launcher_state_json_v4")
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
-    val stateFlow: Flow<PersistedLauncherState> = context.launcherDataStore.data.map { prefs ->
-        val loaded = prefs[key]?.let { raw ->
-            runCatching { json.decodeFromString<PersistedLauncherState>(raw) }.getOrNull()
-        } ?: PersistedLauncherState()
-        val defaults = defaultBundledWallpapers()
-        val existingIds = loaded.wallpapers.map { it.id }.toSet()
-        val mergedWallpapers = defaults.filter { it.id !in existingIds } + loaded.wallpapers
-        migrateHomeLayout(loaded).copy(wallpapers = mergedWallpapers.ifEmpty { defaults })
-    }
+    /** Decoded off the main thread; only emits when the saved JSON really changed. */
+    val stateFlow: Flow<PersistedLauncherState> = context.launcherDataStore.data
+        .map { prefs -> prefs[key] ?: "" }
+        .distinctUntilChanged()
+        .map { raw ->
+            val loaded = raw.takeIf { it.isNotEmpty() }?.let {
+                runCatching { json.decodeFromString<PersistedLauncherState>(it) }.getOrNull()
+            } ?: PersistedLauncherState()
+            val defaults = defaultBundledWallpapers()
+            // The old 1376x768 pictures bundled before 4.6 are gone: drop them from saved lists.
+            val kept = loaded.wallpapers.filterNot { it.uriString.startsWith("file:///android_asset/wallpapers/") }
+            val existingIds = kept.map { it.id }.toSet()
+            val merged = (defaults.filter { it.id !in existingIds } + kept).ifEmpty { defaults }
+            val ids = merged.map { it.id }.toSet()
+            val migrated = migrateHomeLayout(loaded)
+            migrated.copy(
+                wallpapers = merged,
+                profiles = migrated.profiles.map { if (it.activeWallpaperId in ids) it else it.copy(activeWallpaperId = merged.first().id) }
+            )
+        }
+        .flowOn(Dispatchers.Default)
 
     /**
      * Revision 1 (Phase 1 Home): the clock becomes the compact frosted pill in the top-right
@@ -301,14 +286,17 @@ class ProfileStore(private val context: Context) {
                         borderAlpha = profile.clock.borderAlpha.coerceAtLeast(0.22f)
                     ),
                     // Phase 3: 5:3 tvOS tiles, 6 per row like the reference.
-                    appsPerRow = if (wasOld) 6 else profile.appsPerRow
+                    appsPerRow = if (wasOld) 6 else profile.appsPerRow,
+                    // Phase 4: all apps live under the dock again; online wallpapers by default.
+                    homeShowAllApps = true,
+                    wallpaperMode = if (state.homeLayoutRevision < 3) "ONLINE" else profile.wallpaperMode
                 )
             }
         )
     }
 
     private companion object {
-        const val CURRENT_HOME_LAYOUT_REVISION = 2
+        const val CURRENT_HOME_LAYOUT_REVISION = 3
     }
 
     suspend fun readSnapshot(): PersistedLauncherState = stateFlow.first()

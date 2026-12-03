@@ -84,10 +84,46 @@ class QuickSettingsBridge(private val context: Context) {
         "Developer options aren't turned on. In TV Settings > Device Preferences > About, press OK on Build 7 times, then try again."
     )
 
+    /**
+     * The system "Home app" chooser. Tries Android's Home settings, then Default apps, then the
+     * TV settings app's own Home screen page, then a plain Home chooser.
+     */
     fun openDefaultHomeSelector(): Result<Unit> = launchFirst(
-        listOf(Intent(Settings.ACTION_HOME_SETTINGS)),
-        "This TV hides the default Home app setting. Use ADB to switch launchers (see the README)."
+        listOf(
+            Intent(Settings.ACTION_HOME_SETTINGS),
+            Intent("android.settings.MANAGE_DEFAULT_APPS_SETTINGS"),
+            Intent().setClassName("com.android.tv.settings", "com.android.tv.settings.device.apps.DefaultAppsActivity"),
+            Intent.createChooser(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), "Choose your Home app")
+        ),
+        "This TV hides the Home app setting. Use the ADB command in Settings > Default Launcher."
     )
+
+    fun openCastSettings(): Result<Unit> = launchFirst(
+        listOf(Intent(Settings.ACTION_CAST_SETTINGS), Intent(Settings.ACTION_WIRELESS_SETTINGS)),
+        "This TV doesn't expose a Cast settings screen."
+    )
+
+    /** The app's own system page (App info: force stop, disable, clear data, uninstall). */
+    fun openAppDetails(packageName: String): Result<Unit> = launchFirst(
+        listOf(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).setData(Uri.parse("package:$packageName"))),
+        "This TV doesn't show app details to other apps."
+    )
+
+    /** Android's own uninstall confirmation. System apps can't be uninstalled this way. */
+    fun uninstall(packageName: String): Result<Unit> {
+        val info = runCatching { context.packageManager.getApplicationInfo(packageName, 0) }.getOrNull()
+        if (info != null && (info.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0 &&
+            (info.flags and android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0
+        ) return Result.failure(IllegalStateException("This app came with the TV and can't be uninstalled. Use Disable App instead."))
+        @Suppress("DEPRECATION")
+        return launchFirst(
+            listOf(
+                Intent(Intent.ACTION_UNINSTALL_PACKAGE, Uri.parse("package:$packageName")),
+                Intent(Intent.ACTION_DELETE, Uri.parse("package:$packageName"))
+            ),
+            "This TV didn't open the uninstall screen."
+        )
+    }
 
     fun openUsageAccessSettings(): Result<Unit> = launchFirst(
         listOf(

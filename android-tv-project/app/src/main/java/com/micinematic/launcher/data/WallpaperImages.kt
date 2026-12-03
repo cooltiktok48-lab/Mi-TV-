@@ -21,34 +21,60 @@ import java.io.InputStream
 /** The wallpaper at screen resolution plus a small pre-blurred copy for the glass panels. */
 class WallpaperBitmaps(val full: Bitmap, val blurred: Bitmap, val glass: Bitmap = blurred)
 
-/** An emoji wallpaper made in the app: one emoji on a two-color gradient. */
-data class EmojiWallpaperSpec(val emoji: String, val topArgb: Long, val bottomArgb: Long) {
+/**
+ * An emoji wallpaper made on the TV: the emoji (one or several, e.g. "❤️" or "🦊🐼") repeated in
+ * staggered rows across the whole screen over a two-colour gradient, like the reference's
+ * emoji wallpapers. Rendered at the TV's full resolution.
+ */
+data class EmojiWallpaperSpec(val emoji: String, val topArgb: Long, val bottomArgb: Long, val name: String = "") {
     fun toUri(): String = "emoji:$emoji|${java.lang.Long.toHexString(topArgb)}|${java.lang.Long.toHexString(bottomArgb)}"
 
     companion object {
         fun parse(uri: String): EmojiWallpaperSpec? {
             if (!uri.startsWith("emoji:")) return null
             val parts = uri.removePrefix("emoji:").split("|")
-            if (parts.size != 3) return null
+            if (parts.size < 3) return null
             return runCatching {
-                EmojiWallpaperSpec(parts[0], parts[1].toLong(16), parts[2].toLong(16))
+                EmojiWallpaperSpec(parts[0], java.lang.Long.parseUnsignedLong(parts[1], 16), java.lang.Long.parseUnsignedLong(parts[2], 16))
             }.getOrNull()
         }
 
         val PRESETS = listOf(
-            EmojiWallpaperSpec("🌌", 0xFF0F172AL, 0xFF6D28D9L),
-            EmojiWallpaperSpec("🎬", 0xFF111827L, 0xFFB91C1CL),
-            EmojiWallpaperSpec("🎧", 0xFF0EA5E9L, 0xFF312E81L),
-            EmojiWallpaperSpec("🌅", 0xFFF97316L, 0xFF7C2D12L),
-            EmojiWallpaperSpec("🪔", 0xFFF59E0BL, 0xFF78350FL),
-            EmojiWallpaperSpec("🌊", 0xFF06B6D4L, 0xFF1E3A8AL),
-            EmojiWallpaperSpec("🌸", 0xFFF9A8D4L, 0xFF9D174DL),
-            EmojiWallpaperSpec("🍿", 0xFFFDE68AL, 0xFFB45309L),
-            EmojiWallpaperSpec("🏏", 0xFF22C55EL, 0xFF14532DL),
-            EmojiWallpaperSpec("🚀", 0xFF1E293BL, 0xFF0EA5E9L),
-            EmojiWallpaperSpec("🌙", 0xFF020617L, 0xFF334155L),
-            EmojiWallpaperSpec("🦚", 0xFF0D9488L, 0xFF1E40AFL)
+            EmojiWallpaperSpec("❤️", 0xFF8ED1FCL, 0xFF5AA9E6L, "Hearts"),
+            EmojiWallpaperSpec("🦊", 0xFFFDBA74L, 0xFFEA580CL, "Fox"),
+            EmojiWallpaperSpec("🐼", 0xFFD1FAE5L, 0xFF34D399L, "Panda"),
+            EmojiWallpaperSpec("🐯", 0xFFFDE68AL, 0xFFF59E0BL, "Tiger"),
+            EmojiWallpaperSpec("🦁", 0xFFFCD34DL, 0xFFB45309L, "Lion"),
+            EmojiWallpaperSpec("🐨", 0xFFE0E7FFL, 0xFF818CF8L, "Koala"),
+            EmojiWallpaperSpec("⭐", 0xFF1E1B4BL, 0xFF4338CAL, "Stars"),
+            EmojiWallpaperSpec("🌙", 0xFF020617L, 0xFF334155L, "Moon"),
+            EmojiWallpaperSpec("🌸", 0xFFFCE7F3L, 0xFFF472B6L, "Blossom"),
+            EmojiWallpaperSpec("🔥", 0xFF450A0AL, 0xFFDC2626L, "Fire"),
+            EmojiWallpaperSpec("⚡", 0xFF0F172AL, 0xFF2563EBL, "Bolt"),
+            EmojiWallpaperSpec("🍿", 0xFFFEF3C7L, 0xFFF97316L, "Popcorn"),
+            EmojiWallpaperSpec("🎮", 0xFF312E81L, 0xFF7C3AEDL, "Games"),
+            EmojiWallpaperSpec("🏏", 0xFFDCFCE7L, 0xFF16A34AL, "Cricket"),
+            EmojiWallpaperSpec("🪔", 0xFF431407L, 0xFFF59E0BL, "Diya"),
+            EmojiWallpaperSpec("🌊", 0xFFCFFAFEL, 0xFF0891B2L, "Waves")
         )
+
+        /** Colour pairs offered for a custom emoji. */
+        val COLOURS = listOf(
+            0xFF8ED1FCL to 0xFF5AA9E6L, 0xFFFDE68AL to 0xFFF59E0BL, 0xFFD1FAE5L to 0xFF34D399L,
+            0xFFFCE7F3L to 0xFFF472B6L, 0xFF1E1B4BL to 0xFF4338CAL, 0xFF450A0AL to 0xFFDC2626L,
+            0xFF020617L to 0xFF334155L, 0xFFF5F5F4L to 0xFFA8A29EL
+        )
+    }
+}
+
+/** A smooth three-colour gradient wallpaper: "gradient:AARRGGBB|AARRGGBB|AARRGGBB". */
+data class GradientWallpaperSpec(val colors: List<Int>) {
+    companion object {
+        fun parse(uri: String): GradientWallpaperSpec? {
+            if (!uri.startsWith("gradient:")) return null
+            val c = uri.removePrefix("gradient:").split("|").mapNotNull { runCatching { java.lang.Long.parseUnsignedLong(it, 16).toInt() }.getOrNull() }
+            return if (c.size >= 2) GradientWallpaperSpec(c) else null
+        }
     }
 }
 
@@ -74,7 +100,9 @@ object WallpaperImages {
         cache.get(uri)?.let { return@withContext it }
         val (sw, sh) = screenSizePx(context)
         val full = runCatching {
-            EmojiWallpaperSpec.parse(uri)?.let { renderEmoji(it, sw, sh) } ?: decodeForScreen(context, uri, sw, sh)
+            EmojiWallpaperSpec.parse(uri)?.let { renderEmoji(it, sw, sh) }
+                ?: GradientWallpaperSpec.parse(uri)?.let { renderGradient(it, sw, sh) }
+                ?: decodeForScreen(context, uri, sw, sh)
         }.getOrNull() ?: return@withContext null
         val blurred = runCatching { makeBlurred(full, sw, sh) }.getOrNull() ?: return@withContext null
         val glass = runCatching { makeLiquidGlass(full, sw, sh) }.getOrNull() ?: blurred
@@ -220,23 +248,69 @@ object WallpaperImages {
         }
     }
 
+    /** Splits "❤️🦊" into whole emoji (keeps skin tones, flags and variation selectors). */
+    fun splitEmoji(text: String): List<String> {
+        val out = mutableListOf<String>()
+        val it = java.text.BreakIterator.getCharacterInstance()
+        it.setText(text)
+        var start = it.first()
+        var end = it.next()
+        while (end != java.text.BreakIterator.DONE) {
+            val g = text.substring(start, end)
+            if (g.isNotBlank()) out += g
+            start = end; end = it.next()
+        }
+        return out.ifEmpty { listOf("❤️") }
+    }
+
+    /** Emoji repeated in staggered rows over the whole screen (not one emoji in the middle). */
     fun renderEmoji(spec: EmojiWallpaperSpec, w: Int, h: Int): Bitmap {
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
-        val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(0f, 0f, w * 0.6f, h.toFloat(), spec.topArgb.toInt(), spec.bottomArgb.toInt(), Shader.TileMode.CLAMP)
+        c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(0f, 0f, w * 0.35f, h.toFloat(), spec.topArgb.toInt(), spec.bottomArgb.toInt(), Shader.TileMode.CLAMP)
+        })
+        c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(w * 0.3f, h * 0.2f, h * 0.9f, 0x33FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP)
+        })
+        val glyphs = splitEmoji(spec.emoji)
+        val size = h * 0.082f
+        val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = size; textAlign = Paint.Align.CENTER }
+        val stepX = size * 2.05f
+        val stepY = size * 1.7f
+        val baseline = -(text.descent() + text.ascent()) / 2f
+        var row = 0
+        var y = stepY * 0.45f
+        var n = 0
+        while (y < h + stepY) {
+            var x = if (row % 2 == 0) stepX * 0.35f else stepX * 0.35f + stepX / 2f
+            while (x < w + stepX) {
+                val g = glyphs[n % glyphs.size]
+                c.save()
+                c.rotate(if ((row + n) % 2 == 0) -8f else 8f, x, y)
+                c.drawText(g, x, y + baseline, text)
+                c.restore()
+                x += stepX; n++
+            }
+            y += stepY; row++
         }
-        c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), bg)
-        val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = RadialGradient(w * 0.5f, h * 0.42f, h * 0.55f, 0x40FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP)
-        }
-        c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), glow)
-        val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = h * 0.34f
-            textAlign = Paint.Align.CENTER
-        }
-        val y = h * 0.42f - (text.descent() + text.ascent()) / 2f
-        c.drawText(spec.emoji, w / 2f, y, text)
+        return bmp
+    }
+
+    fun renderGradient(spec: GradientWallpaperSpec, w: Int, h: Int): Bitmap {
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val cols = spec.colors.toIntArray()
+        c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
+            shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(), cols, null, Shader.TileMode.CLAMP)
+        })
+        // Two soft light blooms give it depth.
+        c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
+            shader = RadialGradient(w * 0.78f, h * 0.22f, h * 0.8f, (cols.last() and 0x00FFFFFF) or 0x66000000, 0, Shader.TileMode.CLAMP)
+        })
+        c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
+            shader = RadialGradient(w * 0.15f, h * 0.95f, h * 0.7f, 0x40000000, 0, Shader.TileMode.CLAMP)
+        })
         return bmp
     }
 }
