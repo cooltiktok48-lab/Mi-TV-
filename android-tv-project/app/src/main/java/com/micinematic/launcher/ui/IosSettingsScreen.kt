@@ -23,7 +23,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -127,13 +131,19 @@ class SettingsDeps(
     val runSetup: () -> Unit,
     val restartLauncher: () -> Unit,
     val clearIconCache: () -> Unit,
-    val message: (String) -> Unit
+    val message: (String) -> Unit,
+    val newWallpaper: () -> Unit = {},
+    val wallpaperBusy: Boolean = false,
+    val clearOnlineWallpapers: () -> Unit = {}
 )
+
+/** Lets a row open another Settings page (e.g. General > Default Launcher). */
+private val LocalGoToPage = staticCompositionLocalOf<(SettingsPage) -> Unit> { {} }
 
 /** What the right pane is showing besides a normal page. */
 private sealed class Pane {
     object Page : Pane()
-    data class Keyboard(val title: String, val initial: String, val password: Boolean, val onDone: (String) -> Unit) : Pane()
+    data class Keyboard(val title: String, val initial: String, val password: Boolean, val emoji: Boolean = false, val onDone: (String) -> Unit) : Pane()
     data class Pin(val title: String, val subtitle: String, val onDone: (String) -> Unit) : Pane()
 }
 
@@ -141,6 +151,7 @@ private class PaneHost(val show: (Pane) -> Unit)
 
 private val LocalPaneHost = staticCompositionLocalOf { PaneHost {} }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun IosSettingsScreen(
     deps: SettingsDeps,
@@ -153,6 +164,14 @@ fun IosSettingsScreen(
     var paneHasFocus by remember { mutableStateOf(false) }
     val sidebarRequesters = remember { SettingsPage.entries.associateWith { FocusRequester() } }
     val searchRequester = remember { FocusRequester() }
+    val paneRequester = remember { FocusRequester() }
+    var returnToPane by remember { mutableStateOf(false) }
+    val sidebarGroup = remember { FocusRequester() }
+    val scope = rememberCoroutineScope()
+    val goTo: (SettingsPage) -> Unit = { pg ->
+        page = pg
+        scope.launch { delay(120); runCatching { paneRequester.requestFocus() } }
+    }
 
     BackHandler(enabled = overlay == Pane.Page) {
         when {
@@ -173,9 +192,10 @@ fun IosSettingsScreen(
 
     CompositionLocalProvider(
         LocalUiSounds provides p.interfaceSounds,
-        LocalPaneHost provides PaneHost { overlay = it }
+        LocalPaneHost provides PaneHost { returnToPane = paneHasFocus; overlay = it },
+        LocalGoToPage provides goTo
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(modifier = Modifier.fillMaxSize().focusTrap()) {
             when (p.settingsBackground) {
                 "DARK" -> Box(Modifier.fillMaxSize().background(Color(0xFF0B0B0F)))
                 "NAVY" -> Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF1B2333), Color(0xFF0C111C)))))
@@ -183,9 +203,15 @@ fun IosSettingsScreen(
             }
             Row(modifier = Modifier.fillMaxSize()) {
                 // ------------------------------------------------------------ sidebar
+                // Sidebar: Right always goes into the page on the right; it never jumps elsewhere.
                 Column(
                     modifier = Modifier.width(300.dp).fillMaxHeight()
                         .background(Color(0x33000000))
+                        .focusRequester(sidebarGroup)
+                        .focusProperties {
+                            exit = { dir -> if (dir == FocusDirection.Right) paneRequester else FocusRequester.Cancel }
+                        }
+                        .focusGroup()
                         .padding(start = 18.dp, end = 12.dp, top = 22.dp)
                 ) {
                     SearchPill(query, Modifier.focusRequester(searchRequester)) {
@@ -234,9 +260,15 @@ fun IosSettingsScreen(
                 }
 
                 // ------------------------------------------------------------ right pane
+                // Page: Left goes back to the current sidebar item; Up/Down stop at the ends.
                 Column(
                     modifier = Modifier.weight(1f).fillMaxHeight()
                         .onFocusChanged { paneHasFocus = it.hasFocus }
+                        .focusRequester(paneRequester)
+                        .focusProperties {
+                            exit = { dir -> if (dir == FocusDirection.Left) sidebarRequesters.getValue(page) else FocusRequester.Cancel }
+                        }
+                        .focusGroup()
                         .padding(start = 28.dp, end = 40.dp, top = 24.dp)
                 ) {
                     Text(page.label, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 4.dp, bottom = 14.dp))
@@ -256,13 +288,28 @@ fun IosSettingsScreen(
             }
 
             when (val o = overlay) {
-                is Pane.Keyboard -> TvKeyboardDialog(
-                    title = o.title, initialValue = o.initial, password = o.password,
-                    onDismiss = { overlay = Pane.Page },
-                    onConfirm = { v -> overlay = Pane.Page; o.onDone(v) }
-                )
-                is Pane.Pin -> PinDialog(o.title, o.subtitle, onDismiss = { overlay = Pane.Page }) { v -> overlay = Pane.Page; o.onDone(v) }
+                is Pane.Keyboard -> FocusTrapBox(Modifier.fillMaxSize()) {
+                    TvKeyboardDialog(
+                        title = o.title, initialValue = o.initial, password = o.password, emojiFirst = o.emoji,
+                        onDismiss = { overlay = Pane.Page },
+                        onConfirm = { v -> overlay = Pane.Page; o.onDone(v) }
+                    )
+                }
+                is Pane.Pin -> FocusTrapBox(Modifier.fillMaxSize()) {
+                    PinDialog(o.title, o.subtitle, onDismiss = { overlay = Pane.Page }) { v -> overlay = Pane.Page; o.onDone(v) }
+                }
                 else -> Unit
+            }
+            // When a keyboard closes, put focus back in the page.
+            LaunchedEffect(overlay) {
+                if (overlay == Pane.Page) {
+                    delay(80)
+                    runCatching {
+                        if (returnToPane) paneRequester.requestFocus()
+                        else if (!paneHasFocus) sidebarRequesters.getValue(page).requestFocus()
+                    }
+                    returnToPane = false
+                }
             }
         }
     }
@@ -430,10 +477,22 @@ private fun SettingsPageContent(page: SettingsPage, d: SettingsDeps) {
                 SettingsDivider()
                 NavRow("Restart Launcher", subtitle = "Closes the launcher and opens it again", icon = Icons.Rounded.RestartAlt, iconColor = Color(0xFF8E8E93), chevron = false, onClick = d.restartLauncher)
             }
+            val goTo = LocalGoToPage.current
+            SettingsGroup(header = "Shortcuts") {
+                NavRow("Default Launcher", value = if (d.quickSettings.isDefaultLauncher()) "On" else "Off", icon = Icons.Rounded.Home, iconColor = Color(0xFFFF9500)) { goTo(SettingsPage.DEFAULT_LAUNCHER) }
+                SettingsDivider()
+                NavRow("Recent Apps", icon = Icons.Rounded.ViewCarousel, iconColor = Color(0xFF34C759)) { goTo(SettingsPage.RECENTS) }
+                SettingsDivider()
+                NavRow("All TV Settings", icon = Icons.Rounded.Tv, iconColor = Color(0xFF636366)) { goTo(SettingsPage.TV_SETTINGS) }
+            }
             SettingsGroup(header = "On the TV") {
-                NavRow("Language", subtitle = OPENS_TV, icon = Icons.Rounded.Language, iconColor = Color(0xFF0A84FF)) { openIntent(Settings.ACTION_LOCALE_SETTINGS) }
+                NavRow("Storage", subtitle = OPENS_TV, icon = Icons.Rounded.Storage, iconColor = Color(0xFF8E8E93)) { res(d.quickSettings.openStorageSettings()) }
                 SettingsDivider()
                 NavRow("Date & Time", subtitle = OPENS_TV, icon = Icons.Rounded.AccessTime, iconColor = Color(0xFF8E8E93)) { res(d.quickSettings.openDateSettings()) }
+                SettingsDivider()
+                NavRow("Developer Options", subtitle = OPENS_TV, icon = Icons.Rounded.DeveloperMode, iconColor = Color(0xFF636366)) { res(d.quickSettings.openDeveloperOptions()) }
+                SettingsDivider()
+                NavRow("Language", subtitle = OPENS_TV, icon = Icons.Rounded.Language, iconColor = Color(0xFF0A84FF)) { openIntent(Settings.ACTION_LOCALE_SETTINGS) }
             }
         }
 
@@ -508,7 +567,7 @@ private fun SettingsPageContent(page: SettingsPage, d: SettingsDeps) {
         SettingsPage.HOME_SCREEN -> {
             HomePreview(d)
             SettingsGroup(header = "Icons") {
-                ChoiceRow("Icons", listOf("TVOS" to "tvOS", "BANNER" to "Original (app banners)"), p.tileStyle, icon = Icons.Rounded.Apps, iconColor = Color(0xFF5856D6)) { v -> d.update { it.copy(tileStyle = v) } }
+                ChoiceRow("Icons", listOf("TVOS" to "Apple TV style", "BANNER" to "Original (app banners)"), p.tileStyle, icon = Icons.Rounded.Apps, iconColor = Color(0xFF5856D6)) { v -> d.update { it.copy(tileStyle = v) } }
                 SettingsDivider()
                 ChoiceRow("App Icon Size", listOf(132 to "Small", 154 to "Default", 176 to "Large", 198 to "Extra Large"), nearest(p.tileWidthDp, listOf(132, 154, 176, 198))) { v -> d.update { it.copy(tileWidthDp = v) } }
                 SettingsDivider()
@@ -527,7 +586,11 @@ private fun SettingsPageContent(page: SettingsPage, d: SettingsDeps) {
                 SettingsDivider()
                 ChoiceRow("Outline Thickness", listOf(0 to "Thin", 1 to "Default", 2 to "Thick"), p.outlineWidthIndex) { v -> d.update { it.copy(outlineWidthIndex = v) } }
                 SettingsDivider()
+                ToggleRow("Recent Apps row", p.showRecentsRow, subtitle = "Apps you opened lately, under the dock") { v -> d.update { it.copy(showRecentsRow = v) } }
+                SettingsDivider()
                 ToggleRow("All apps under the dock", p.homeShowAllApps, subtitle = "Off shows only the dock and an All Apps tile") { v -> d.update { it.copy(homeShowAllApps = v) } }
+                SettingsDivider()
+                NavRow("Reset app order", subtitle = "Back to A–Z (hold OK on an app and choose Move to reorder)", chevron = false) { d.update { it.copy(homeOrder = emptyList()) }; d.message("App order reset") }
             }
             SettingsGroup(header = "Opening apps") {
                 ChoiceRow("App Opening Animation", listOf("ZOOM" to "Zoom from icon", "REVEAL" to "Reveal from icon", "FADE" to "Fade", "RISE" to "Rise", "POP" to "Pop", "NONE" to "None"), p.openAnimation) { v -> d.update { it.copy(openAnimation = v) } }
@@ -536,7 +599,7 @@ private fun SettingsPageContent(page: SettingsPage, d: SettingsDeps) {
                 SettingsDivider()
                 ChoiceRow("All Apps order", listOf("ALPHABETICAL" to "A–Z", "RECENT" to "Recently used"), p.drawerSort) { v -> d.update { it.copy(drawerSort = v) } }
             }
-            SettingsGroup(header = "Folders", footer = "Add apps to a folder by holding OK (or pressing Menu) on an app.") {
+            SettingsGroup(header = "Folders", footer = "Hold OK (or press Menu) on an app: New Folder…, or Move to a folder.") {
                 ChoiceRow("Folders open", listOf("WINDOW" to "Window", "FULL" to "Full screen"), p.folderStyle, icon = Icons.Rounded.Folder, iconColor = Color(0xFF0A84FF)) { v -> d.update { it.copy(folderStyle = v) } }
                 SettingsDivider()
                 NavRow("New Folder…", icon = Icons.Rounded.CreateNewFolder, iconColor = Color(0xFF0A84FF), onClick = d.createFolder)
@@ -568,12 +631,24 @@ private fun SettingsPageContent(page: SettingsPage, d: SettingsDeps) {
         }
 
         SettingsPage.DYNAMIC_ISLAND -> {
-            SettingsGroup(header = "Now playing", footer = "A small glass player for what's playing in your music apps. It shows only real playback and hides when nothing plays. Song names need Notification Access.") {
+            SettingsGroup(header = "Dynamic Island", footer = "The glass pill at the top left of Home. Press Up from the dock to reach it: weather opens the full forecast, the picture button gets a new wallpaper, and the app icons open your shortcuts.") {
+                ToggleRow("Show Dynamic Island", p.islandVisible, icon = Icons.Rounded.Crop169, iconColor = Color(0xFFFF2D55)) { v -> d.update { it.copy(islandVisible = v) } }
+                SettingsDivider()
+                ToggleRow("Weather", p.islandShowWeather, subtitle = if (p.weatherPlace.isBlank()) "Choose a city in Status Bar & Weather" else p.weatherPlace) { v -> d.update { it.copy(islandShowWeather = v) } }
+            }
+            SettingsGroup(header = "App shortcuts (${p.islandPackages.size} of 3)", footer = "With none chosen, the island shows your three most recent apps.") {
+                d.installedApps.filter { it.packageName !in p.hiddenPackages }.forEachIndexed { i, app ->
+                    if (i > 0) SettingsDivider()
+                    CheckRow(app.displayLabel, selected = app.packageName in p.islandPackages) {
+                        d.update {
+                            val cur = it.islandPackages
+                            it.copy(islandPackages = if (app.packageName in cur) cur - app.packageName else (cur + app.packageName).takeLast(3))
+                        }
+                    }
+                }
+            }
+            SettingsGroup(header = "Now playing", footer = "Shows on the island only while a music app is really playing. Song names need Notification Access.") {
                 ToggleRow("Show Now Playing", p.miniPlayerVisible, icon = Icons.Rounded.MusicNote, iconColor = Color(0xFFFF2D55)) { v -> d.update { it.copy(miniPlayerVisible = v) } }
-                SettingsDivider()
-                ChoiceRow("Size", listOf("SMALL" to "Small", "MEDIUM" to "Medium", "LARGE" to "Large"), p.miniPlayerSize) { v -> d.update { it.copy(miniPlayerSize = v) } }
-                SettingsDivider()
-                ChoiceRow("Position", listOf("LEFT" to "Top left", "RIGHT" to "Top right"), p.miniPlayerPosition) { v -> d.update { it.copy(miniPlayerPosition = v) } }
                 SettingsDivider()
                 NavRow("Notification Access", value = if (d.notificationAccessOn) "On" else "Off", subtitle = OPENS_TV, onClick = d.openNotificationAccess)
                 SettingsDivider()
@@ -622,13 +697,23 @@ private fun SettingsPageContent(page: SettingsPage, d: SettingsDeps) {
         }
 
         SettingsPage.DEFAULT_LAUNCHER -> {
-            val isDefault = d.quickSettings.isDefaultLauncher()
-            SettingsGroup(footer = "On some Mi TVs (PatchWall) the Home choice is hidden. Then connect a computer and run:  adb shell cmd package set-home-activity com.micinematic.tv.launcher/com.micinematic.launcher.MainActivity   The stock launcher stays installed as a fallback.") {
+            val isDefault = remember(d.state) { d.quickSettings.isDefaultLauncher() }
+            SettingsGroup(footer = "Android shows its Home app chooser here. Pick MI CINEMATIC LAUNCHER and choose Always. The stock launcher stays installed as a fallback.") {
                 InfoRow("Status", if (isDefault) "This launcher is your Home app" else "Not your Home app yet")
                 SettingsDivider()
-                NavRow("Set as Default Launcher", subtitle = OPENS_TV, icon = Icons.Rounded.Home, iconColor = Color(0xFFFF9500)) { res(d.quickSettings.openDefaultHomeSelector()) }
+                NavRow("Choose Default Home App", subtitle = OPENS_TV, icon = Icons.Rounded.Home, iconColor = Color(0xFFFF9500)) { res(d.quickSettings.openDefaultHomeSelector()) }
                 SettingsDivider()
-                NavRow("Open the stock TV launcher") { res(d.quickSettings.launchStockTvLauncherRecovery()) }
+                NavRow("Open the stock TV launcher", icon = Icons.Rounded.Tv, iconColor = Color(0xFF636366)) { res(d.quickSettings.launchStockTvLauncherRecovery()) }
+            }
+            SettingsGroup(
+                header = "Mi TV (PatchWall) with a computer",
+                footer = "Mi TVs often hide the Home chooser. Turn on Developer options and USB / network debugging, connect with ADB from a computer, and run the first command. The second stops PatchWall from taking Home back; the third undoes it. Nothing here runs on its own."
+            ) {
+                AdbLine("adb shell cmd package set-home-activity com.micinematic.tv.launcher/com.micinematic.launcher.MainActivity")
+                SettingsDivider()
+                AdbLine("adb shell pm disable-user --user 0 com.mitv.tvhome")
+                SettingsDivider()
+                AdbLine("adb shell pm enable com.mitv.tvhome")
             }
         }
 
@@ -681,22 +766,40 @@ private fun SettingsPageContent(page: SettingsPage, d: SettingsDeps) {
             }
         }
 
-        SettingsPage.TV_SETTINGS -> SettingsGroup(footer = "Open the TV's own system settings, such as inputs, display and storage.") {
-            NavRow("All Settings", subtitle = OPENS_TV, icon = Icons.Rounded.Tv, iconColor = Color(0xFF636366)) { res(d.quickSettings.openAndroidSystemSettings()) }
-            SettingsDivider()
-            NavRow("Display", subtitle = OPENS_TV, icon = Icons.Rounded.DisplaySettings, iconColor = Color(0xFF0A84FF)) { res(d.quickSettings.openDisplaySettings()) }
-            SettingsDivider()
-            NavRow("Sound", subtitle = OPENS_TV, icon = Icons.Rounded.VolumeUp, iconColor = Color(0xFFFF2D55)) { res(d.quickSettings.openSoundSettings()) }
-            SettingsDivider()
-            NavRow("Network & Internet", subtitle = OPENS_TV, icon = Icons.Rounded.Wifi, iconColor = Color(0xFF0A84FF)) { res(d.quickSettings.openWifiSettings()) }
-            SettingsDivider()
-            NavRow("Apps", subtitle = OPENS_TV, icon = Icons.Rounded.Apps, iconColor = Color(0xFF34C759)) { res(d.quickSettings.openAppsSettings()) }
-            SettingsDivider()
-            NavRow("Storage", subtitle = OPENS_TV, icon = Icons.Rounded.Storage, iconColor = Color(0xFF8E8E93)) { res(d.quickSettings.openStorageSettings()) }
-            SettingsDivider()
-            NavRow("Date & Time", subtitle = OPENS_TV, icon = Icons.Rounded.AccessTime, iconColor = Color(0xFF8E8E93)) { res(d.quickSettings.openDateSettings()) }
-            SettingsDivider()
-            NavRow("Developer Options", subtitle = OPENS_TV, icon = Icons.Rounded.DeveloperMode, iconColor = Color(0xFF636366)) { res(d.quickSettings.openDeveloperOptions()) }
+        SettingsPage.TV_SETTINGS -> {
+            val goTo = LocalGoToPage.current
+            SettingsGroup(header = "TV settings", footer = "These open the TV's own settings screens. If one isn't available on this TV, you'll see a message.") {
+                NavRow("All Settings", subtitle = OPENS_TV, icon = Icons.Rounded.Tv, iconColor = Color(0xFF636366)) { res(d.quickSettings.openAndroidSystemSettings()) }
+                SettingsDivider()
+                NavRow("Network & Internet", subtitle = OPENS_TV, icon = Icons.Rounded.Wifi, iconColor = Color(0xFF0A84FF)) { res(d.quickSettings.openWifiSettings()) }
+                SettingsDivider()
+                NavRow("Bluetooth & Remotes", subtitle = OPENS_TV, icon = Icons.Rounded.Bluetooth, iconColor = Color(0xFF0A84FF)) { res(d.quickSettings.openBluetoothSettings()) }
+                SettingsDivider()
+                NavRow("Display", subtitle = OPENS_TV, icon = Icons.Rounded.DisplaySettings, iconColor = Color(0xFF0A84FF)) { res(d.quickSettings.openDisplaySettings()) }
+                SettingsDivider()
+                NavRow("Sound", subtitle = OPENS_TV, icon = Icons.Rounded.VolumeUp, iconColor = Color(0xFFFF2D55)) { res(d.quickSettings.openSoundSettings()) }
+                SettingsDivider()
+                NavRow("Apps", subtitle = OPENS_TV, icon = Icons.Rounded.Apps, iconColor = Color(0xFF34C759)) { res(d.quickSettings.openAppsSettings()) }
+                SettingsDivider()
+                NavRow("Storage", subtitle = OPENS_TV, icon = Icons.Rounded.Storage, iconColor = Color(0xFF8E8E93)) { res(d.quickSettings.openStorageSettings()) }
+                SettingsDivider()
+                NavRow("Date & Time", subtitle = OPENS_TV, icon = Icons.Rounded.AccessTime, iconColor = Color(0xFF8E8E93)) { res(d.quickSettings.openDateSettings()) }
+                SettingsDivider()
+                NavRow("Language & Input", subtitle = OPENS_TV, icon = Icons.Rounded.Language, iconColor = Color(0xFF0A84FF)) { openIntent(Settings.ACTION_LOCALE_SETTINGS) }
+                SettingsDivider()
+                NavRow("Accessibility", subtitle = OPENS_TV, icon = Icons.Rounded.Accessibility, iconColor = Color(0xFF0A84FF)) { openIntent(Settings.ACTION_ACCESSIBILITY_SETTINGS) }
+                SettingsDivider()
+                NavRow("Developer Options", subtitle = OPENS_TV, icon = Icons.Rounded.DeveloperMode, iconColor = Color(0xFF636366)) { res(d.quickSettings.openDeveloperOptions()) }
+                SettingsDivider()
+                NavRow("About this TV", subtitle = OPENS_TV, icon = Icons.Rounded.Info, iconColor = Color(0xFF8E8E93)) { openIntent(Settings.ACTION_DEVICE_INFO_SETTINGS) }
+            }
+            SettingsGroup(header = "Launcher") {
+                NavRow("Default Launcher", icon = Icons.Rounded.Home, iconColor = Color(0xFFFF9500)) { goTo(SettingsPage.DEFAULT_LAUNCHER) }
+                SettingsDivider()
+                NavRow("Recent Apps", icon = Icons.Rounded.ViewCarousel, iconColor = Color(0xFF34C759)) { goTo(SettingsPage.RECENTS) }
+                SettingsDivider()
+                NavRow("Open Recent Apps", icon = Icons.Rounded.History, iconColor = Color(0xFF34C759), onClick = d.openRecents)
+            }
         }
 
         SettingsPage.ABOUT -> {
@@ -718,6 +821,11 @@ private fun SettingsPageContent(page: SettingsPage, d: SettingsDeps) {
                 InfoRow("IP Address", info.ip)
                 SettingsDivider()
                 InfoRow("Up Time", info.uptime)
+            }
+            SettingsGroup(header = "Make it the Home app with ADB (Mi TV / PatchWall)", footer = "Run these from a computer with ADB connected to this TV. See Settings > Default Launcher.") {
+                AdbLine("adb shell cmd package set-home-activity com.micinematic.tv.launcher/com.micinematic.launcher.MainActivity")
+                SettingsDivider()
+                AdbLine("adb shell pm disable-user --user 0 com.mitv.tvhome")
             }
         }
     }
@@ -980,42 +1088,122 @@ private fun KidsPage(d: SettingsDeps) {
 // ------------------------------------------------------------------ wallpaper
 
 @Composable
+private fun AdbLine(cmd: String) {
+    Text(
+        cmd, color = Color(0xFFE5E7EB), fontSize = 11.sp, lineHeight = 15.sp,
+        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
+    )
+}
+
+private fun modeFor(wp: LocalWallpaperEntry): String = when (wp.collection) {
+    WallpaperCollection.ONLINE -> "ONLINE"
+    WallpaperCollection.EMOJI -> "EMOJI"
+    WallpaperCollection.GRADIENT -> "GRADIENT"
+    else -> "SAVED"
+}
+
+@Composable
 private fun WallpaperPage(d: SettingsDeps) {
     val p = d.profile
-    SettingsGroup(header = "Add wallpaper") {
-        NavRow("Photos on this TV", subtitle = "Pictures, Download, DCIM or a USB drive", icon = Icons.Rounded.Image, iconColor = Color(0xFF34C759), onClick = d.openTvGalleryPicker)
+    val host = LocalPaneHost.current
+    var emojiColours by remember { mutableIntStateOf(0) }
+    HomePreview(d)
+    SettingsGroup(
+        header = "Wallpaper Type",
+        footer = "The wallpaper button on the Dynamic Island (and in Control Center) gets a new one of this type in one press."
+    ) {
+        ChoiceRow(
+            "Wallpaper Type",
+            listOf("ONLINE" to "Online Wallpapers", "EMOJI" to "Emoji Wallpapers", "GRADIENT" to "Gradient & Colour", "SAVED" to "My Pictures"),
+            p.wallpaperMode, icon = Icons.Rounded.Wallpaper, iconColor = Color(0xFF32ADE6)
+        ) { v -> d.update { it.copy(wallpaperMode = v) } }
         SettingsDivider()
-        NavRow("Android file picker", icon = Icons.Rounded.Folder, iconColor = Color(0xFF0A84FF), onClick = d.openSystemFilePicker)
+        NavRow(
+            if (d.wallpaperBusy) "Finding a new wallpaper…" else "New Wallpaper Now",
+            icon = Icons.Rounded.Refresh, iconColor = Color(0xFF34C759), chevron = false, onClick = d.newWallpaper
+        )
         SettingsDivider()
-        NavRow("Next wallpaper", icon = Icons.Rounded.SkipNext, iconColor = Color(0xFFFF9F0A), chevron = false, onClick = d.nextWallpaper)
+        ChoiceRow(
+            "Change Automatically",
+            listOf(0L to "Off", 1L to "Every hour", 3L to "Every 3 hours", 6L to "Every 6 hours", 12L to "Every 12 hours", 24L to "Daily"),
+            p.rotationHours, icon = Icons.Rounded.Schedule, iconColor = Color(0xFFFF9F0A)
+        ) { v -> d.update { it.copy(rotationHours = v) }; d.scheduleRotation(v) }
     }
-    SettingsGroup(header = "Emoji Wallpapers", footer = "Made on the TV: one emoji on a colour gradient.") {
+
+    val source = com.micinematic.launcher.data.OnlineSource.of(p.wallpaperSource)
+    SettingsGroup(
+        header = "Online Wallpapers",
+        footer = "Free sources that need no account. Pictures are 1920×1080 or larger and are saved on this TV (the newest 12 are kept). Pinterest and Google trending pictures have no free public way to fetch them, so they aren't offered."
+    ) {
+        NavRow(
+            "Topic", value = p.wallpaperTopic.ifBlank { "Best pictures" },
+            subtitle = if (source.usesTopic) "e.g. doomsday, mountains, anime, space" else "${source.label} doesn't use topics",
+            icon = Icons.Rounded.Search, iconColor = Color(0xFF0A84FF)
+        ) {
+            host.show(Pane.Keyboard("Wallpaper topic", p.wallpaperTopic, false, onDone = { v ->
+                d.update { it.copy(wallpaperTopic = v.trim(), wallpaperMode = "ONLINE") }
+                d.message(if (v.isBlank()) "Topic cleared" else "Topic set to “${v.trim()}”. Getting a matching wallpaper…")
+                d.newWallpaper()
+            }))
+        }
+        SettingsDivider()
+        ChoiceRow("Picture Quality", listOf("HD" to "Full HD (1920×1080+)", "4K" to "4K when available"), p.wallpaperQuality) { v -> d.update { it.copy(wallpaperQuality = v) } }
+        com.micinematic.launcher.data.OnlineSource.entries.forEach { src ->
+            SettingsDivider()
+            CheckRow(src.label, selected = src == source, subtitle = src.note) {
+                d.update { it.copy(wallpaperSource = src.name, wallpaperMode = "ONLINE") }
+            }
+        }
+        SettingsDivider()
+        NavRow("Clear Downloaded Wallpapers", icon = Icons.Rounded.DeleteSweep, iconColor = Color(0xFFFF453A), chevron = false, onClick = d.clearOnlineWallpapers)
+    }
+
+    SettingsGroup(header = "Emoji Wallpapers", footer = "Made on the TV at full resolution: your emoji repeated across the whole screen on a colour gradient.") {
         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(12.dp)) {
             items(EmojiWallpaperSpec.PRESETS, key = { it.toUri() }) { spec ->
                 val selected = d.state.wallpapers.firstOrNull { it.id == p.activeWallpaperId }?.uriString == spec.toUri()
-                EmojiThumb(spec, selected) { d.addEmojiWallpaper(spec) }
+                EmojiThumb(spec, selected) { d.addEmojiWallpaper(spec); d.update { it.copy(wallpaperMode = "EMOJI") } }
             }
         }
+        SettingsDivider()
+        val colours = EmojiWallpaperSpec.COLOURS
+        ChoiceRow("Custom Emoji Colour", colours.indices.map { it to listOf("Sky", "Sunshine", "Mint", "Blossom", "Night", "Ember", "Midnight", "Stone")[it] }, emojiColours) { emojiColours = it }
+        SettingsDivider()
+        NavRow("Type an Emoji", subtitle = "One or more emoji, e.g. ❤️ or 🦊🐼", icon = Icons.Rounded.EmojiEmotions, iconColor = Color(0xFFFFCC00)) {
+            host.show(Pane.Keyboard("Type an emoji", "", false, emoji = true, onDone = { v ->
+                val e = v.trim()
+                if (e.isNotEmpty()) {
+                    val (top, bottom) = colours[emojiColours]
+                    d.addEmojiWallpaper(EmojiWallpaperSpec(e.take(24), top, bottom, "Custom"))
+                    d.update { it.copy(wallpaperMode = "EMOJI") }
+                }
+            }))
+        }
+    }
+
+    val gradients = d.state.wallpapers.filter { it.collection == WallpaperCollection.GRADIENT }
+    if (gradients.isNotEmpty()) SettingsGroup(header = "Gradient & Colour") {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(12.dp)) {
+            items(gradients, key = { it.id }) { wp ->
+                WallpaperThumb(wp, wp.id == p.activeWallpaperId) { d.applyWallpaper(wp.id); d.update { it.copy(wallpaperMode = "GRADIENT") } }
+            }
+        }
+    }
+
+    SettingsGroup(header = "My Pictures") {
+        NavRow("Photos on this TV", subtitle = "Pictures, Download, DCIM or a USB drive", icon = Icons.Rounded.Image, iconColor = Color(0xFF34C759), onClick = d.openTvGalleryPicker)
+        SettingsDivider()
+        NavRow("Android file picker", icon = Icons.Rounded.Folder, iconColor = Color(0xFF0A84FF), onClick = d.openSystemFilePicker)
     }
     SettingsGroup(header = "Your Wallpapers (${d.state.wallpapers.size})", footer = "OK applies. Wallpapers load at the TV's full resolution.") {
         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(12.dp)) {
             items(d.state.wallpapers, key = { it.id }) { wp ->
-                WallpaperThumb(wp, wp.id == p.activeWallpaperId) { d.applyWallpaper(wp.id) }
+                WallpaperThumb(wp, wp.id == p.activeWallpaperId) { d.applyWallpaper(wp.id); d.update { it.copy(wallpaperMode = modeFor(wp)) } }
             }
         }
     }
-    SettingsGroup(header = "Rotation") {
-        ChoiceRow("Change automatically", listOf(0L to "Off", 6L to "Every 6 h", 12L to "Every 12 h", 24L to "Daily", 48L to "Every 2 days"), p.rotationHours) { v ->
-            d.update { it.copy(rotationHours = v) }; d.scheduleRotation(v)
-        }
-        WallpaperCollection.entries.forEach { col ->
-            SettingsDivider()
-            ToggleRow("Include ${col.name.lowercase().replaceFirstChar { it.uppercase() }}", col in p.rotationCollections) { v ->
-                d.update { it.copy(rotationCollections = if (v) it.rotationCollections + col else it.rotationCollections - col) }
-            }
-        }
-    }
-    val removable = d.state.wallpapers.filter { !it.id.startsWith("builtin_") }
+    val removable = d.state.wallpapers.filter { !it.id.startsWith("gen_") }
     if (removable.isNotEmpty()) {
         SettingsGroup(header = "Remove") {
             removable.forEachIndexed { i, wp ->
@@ -1101,7 +1289,15 @@ private fun EmojiThumb(spec: EmojiWallpaperSpec, selected: Boolean, onClick: () 
             .clip(shape)
             .background(Brush.linearGradient(listOf(Color(spec.topArgb), Color(spec.bottomArgb))))
             .then(if (selected) Modifier.border(2.dp, Color(0xFF34C759), shape) else Modifier)
-    ) { Text(spec.emoji, fontSize = 26.sp) }
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            repeat(3) { r ->
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(start = if (r % 2 == 1) 10.dp else 0.dp)) {
+                    repeat(5) { Text(spec.emoji, fontSize = 11.sp) }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -1115,11 +1311,14 @@ private fun WallpaperThumb(wp: LocalWallpaperEntry, selected: Boolean, onClick: 
                 .then(if (selected) Modifier.border(2.dp, Color(0xFF34C759), shape) else Modifier)
         ) {
             val emoji = EmojiWallpaperSpec.parse(wp.uriString)
+            val grad = com.micinematic.launcher.data.GradientWallpaperSpec.parse(wp.uriString)
             if (emoji != null) {
                 Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()
                     .background(Brush.linearGradient(listOf(Color(emoji.topArgb), Color(emoji.bottomArgb))))) {
-                    Text(emoji.emoji, fontSize = 30.sp)
+                    Text(emoji.emoji.repeat(3), fontSize = 16.sp, maxLines = 1)
                 }
+            } else if (grad != null) {
+                Box(Modifier.fillMaxSize().background(Brush.linearGradient(grad.colors.map { Color(it) })))
             } else {
                 AsyncImage(model = wp.uriString, contentDescription = wp.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             }

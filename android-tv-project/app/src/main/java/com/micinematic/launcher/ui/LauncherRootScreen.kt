@@ -14,6 +14,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.LocationOn
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -56,7 +58,7 @@ fun LauncherRootScreen(
     localAudioPlayer: LocalAudioPlayer,
     quickSettings: QuickSettingsBridge,
     versionName: String,
-    lastInteractionMs: Long,
+    lastInteraction: () -> Long,
     screensaverActive: Boolean,
     appRefreshTick: Int,
     resumeTick: Int,
@@ -121,6 +123,17 @@ fun LauncherRootScreen(
     var editingName by remember { mutableStateOf(false) }
     var lastHomePressMs by remember { mutableLongStateOf(0L) }
 
+    // Phase 4: Home cursor, app menu, weather card, place search, folder naming
+    val homeNav = remember { HomeNav() }
+    var menuFor by remember { mutableStateOf<Pair<HomeCell, androidx.compose.ui.geometry.Rect?>?>(null) }
+    var menuFromHome by remember { mutableStateOf(true) }
+    var showWeather by remember { mutableStateOf(false) }
+    var askingPlace by remember { mutableStateOf(false) }
+    var placeResults by remember { mutableStateOf<List<com.micinematic.launcher.system.PlaceResult>?>(null) }
+    var newFolderFor by remember { mutableStateOf<String?>(null) }
+    var renamingFolder by remember { mutableStateOf<FolderRecord?>(null) }
+    var wallpaperBusy by remember { mutableStateOf(false) }
+
     var localPickerMode by remember { mutableStateOf<String?>(null) }
     var scannedImages by remember { mutableStateOf<List<DeviceImageItem>>(emptyList()) }
     var pendingVoiceConfirm by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
@@ -139,7 +152,15 @@ fun LauncherRootScreen(
         else profile.favoritePackages.mapNotNull { map[it] }.filter { it.packageName !in profile.hiddenPackages }
             .ifEmpty { installedApps.filter { it.packageName !in profile.hiddenPackages }.take(6) }
     }
-    val homeGrid = remember(installedApps, dockApps, profile.hiddenPackages, profile.folders, kidsActive, profile.drawerSort, profile.recentPackages) {
+    val cols = profile.appsPerRow.coerceIn(4, 8)
+    val recentApps = remember(installedApps, profile.recentPackages, profile.recentClosed, profile.hiddenPackages, profile.showRecentsRow, kidsActive) {
+        if (kidsActive || !profile.showRecentsRow) emptyList() else {
+            val map = installedApps.associateBy { it.packageName }
+            profile.recentPackages.filter { it !in profile.recentClosed && it !in profile.hiddenPackages }.mapNotNull { map[it] }.take(12)
+        }
+    }
+    /** Home cells under the dock (Launcher Settings, folders, apps), in the user's order. */
+    val homeCells = remember(installedApps, dockApps, profile.hiddenPackages, profile.folders, kidsActive, profile.drawerSort, profile.recentPackages, profile.homeOrder) {
         if (kidsActive) emptyList() else {
             val map = installedApps.associateBy { it.packageName }
             val dockSet = dockApps.map { it.packageName }.toSet()
@@ -150,8 +171,27 @@ fun LauncherRootScreen(
                 val order = profile.recentPackages.withIndex().associate { it.value to it.index }
                 loose = loose.sortedWith(compareBy({ order[it.packageName] ?: Int.MAX_VALUE }, { it.displayLabel.lowercase() }))
             }
-            folders + loose.map { HomeCell.App(it) }
+            val cells: List<HomeCell> = listOf<HomeCell>(HomeCell.Settings) + folders + loose.map { HomeCell.App(it) }
+            if (profile.homeOrder.isEmpty()) cells else {
+                val idx = profile.homeOrder.withIndex().associate { it.value to it.index }
+                cells.withIndex().sortedWith(compareBy({ idx[it.value.key] ?: (100000 + it.index) })).map { it.value }
+            }
         }
+    }
+    val homeRows = remember(dockApps, recentApps, homeCells, cols, profile.homeShowAllApps, kidsActive) {
+        buildList {
+            add(HomeRow(HomeRowKind.DOCK, dockApps.map { HomeCell.App(it) }.ifEmpty { listOf(HomeCell.AllApps) }))
+            if (recentApps.isNotEmpty()) add(HomeRow(HomeRowKind.RECENT, recentApps.take(cols).map { HomeCell.App(it) }, "Recent Apps"))
+            if (profile.homeShowAllApps || kidsActive) {
+                homeCells.chunked(cols).forEachIndexed { i, chunk -> add(HomeRow(HomeRowKind.APPS, chunk, if (i == 0) "All Apps" else null)) }
+            } else add(HomeRow(HomeRowKind.APPS, listOf(HomeCell.Settings, HomeCell.AllApps), "More"))
+        }
+    }
+    val islandApps = remember(installedApps, profile.islandPackages, profile.recentPackages, dockApps) {
+        val map = installedApps.associateBy { it.packageName }
+        profile.islandPackages.mapNotNull { map[it] }.ifEmpty {
+            profile.recentPackages.mapNotNull { map[it] }.ifEmpty { dockApps }
+        }.take(3)
     }
     // Warm the icon cache for the dock first, then everything else, off the main thread.
     LaunchedEffect(installedApps, profile.iconPackPackage, profile.tileStyle) {
@@ -184,6 +224,19 @@ fun LauncherRootScreen(
             toast = "Couldn't open this wallpaper. It may have been moved or deleted."
         }
     }
+    // 4.6 removed the old low-res pictures: on first start, fetch one online wallpaper (once).
+    LaunchedEffect(loaded) {
+        if (!loaded) return@LaunchedEffect
+        val flags = context.getSharedPreferences("launcher_flags", android.content.Context.MODE_PRIVATE)
+        if (!flags.getBoolean("first_online_wallpaper", false) && profile.wallpaperMode == "ONLINE" &&
+            activeWallpaper?.collection != WallpaperCollection.ONLINE && activeWallpaper?.collection != WallpaperCollection.CUSTOM
+        ) {
+            delay(1500)
+            com.micinematic.launcher.data.WallpaperActions.refresh(context, profileStore).onSuccess {
+                flags.edit().putBoolean("first_online_wallpaper", true).apply()
+            }
+        }
+    }
     val rootSize = remember { mutableStateOf(IntSize.Zero) }
     val backdrop = remember(wallBlur, wallGlass, profile.glassStyle) { GlassBackdrop(wallBlur, rootSize, wallGlass, profile.glassStyle) }
     LaunchedEffect(profile.standbyColor, profile.standbyOnWallpaper) {
@@ -207,9 +260,10 @@ fun LauncherRootScreen(
     LaunchedEffect(Unit) {
         while (true) {
             clock = format12HourTime()
-            wifiConnected = quickSettings.wifiStatus().let { it != "Not connected" }
-            btOn = radio.isBtOn()
-            delay(1000L)
+            val w = withContext(Dispatchers.IO) { quickSettings.wifiStatus().let { it != "Not connected" } }
+            val b = withContext(Dispatchers.IO) { radio.isBtOn() }
+            wifiConnected = w; btOn = b
+            delay(5000L)
         }
     }
     // Without Notification Access we can still tell if audio is playing: re-check every few seconds.
@@ -233,11 +287,13 @@ fun LauncherRootScreen(
         onSyncMicPrivacy(profile.micOffMode)
         onSyncVoiceLanguage(profile.voiceLanguage)
     }
-    LaunchedEffect(lastInteractionMs, profile.screensaverTimeoutSec, screensaverActive) {
+    // Idle check without recomposing on every key press: polls the last key time.
+    LaunchedEffect(profile.screensaverTimeoutSec, screensaverActive) {
         val timeout = profile.screensaverTimeoutSec
-        if (timeout > 0 && !screensaverActive) {
-            delay(timeout * 1000L)
-            if (System.currentTimeMillis() - lastInteractionMs >= timeout * 1000L) onEnterScreensaver()
+        if (timeout <= 0 || screensaverActive) return@LaunchedEffect
+        while (true) {
+            delay(5000L)
+            if (System.currentTimeMillis() - lastInteraction() >= timeout * 1000L) { onEnterScreensaver(); break }
         }
     }
 
@@ -272,6 +328,19 @@ fun LauncherRootScreen(
         scope.launch { profileStore.updateActiveProfile { transform(this) } }
     }
 
+    /** One press = a new wallpaper from the chosen type (online source + topic, emoji, gradient, saved). */
+    fun newWallpaper() {
+        if (wallpaperBusy) return
+        wallpaperBusy = true
+        if (profile.wallpaperMode == "ONLINE") toast = "Finding a new wallpaper…"
+        scope.launch {
+            com.micinematic.launcher.data.WallpaperActions.refresh(context, profileStore)
+                .onSuccess { toast = it }
+                .onFailure { toast = it.message ?: "Couldn't change the wallpaper" }
+            wallpaperBusy = false
+        }
+    }
+
     fun rotateWallpaper(direction: Int) {
         val pool = state.wallpapers.filter { it.collection in profile.rotationCollections }.ifEmpty { state.wallpapers }
         if (pool.isEmpty()) return
@@ -303,6 +372,8 @@ fun LauncherRootScreen(
         lastHomePressMs = now
         if (screensaverActive) onExitScreensaver()
         showControlCenter = false; showSearch = false; showVoice = false; showMusicPlayer = false; homeFolder = null
+        menuFor = null; showWeather = false; placeResults = null; askingPlace = false
+        if (!double) { homeNav.row = 0; homeNav.col = 0; homeNav.rowStart.clear(); homeNav.moving = null }
         screen = if (double) TvScreen.RECENTS else TvScreen.HOME
         if (!double) homeFocusTrigger++
     }
@@ -363,9 +434,96 @@ fun LauncherRootScreen(
             }
         }
     }
-    // Back to Home re-focuses the dock.
-    LaunchedEffect(screen, showControlCenter, showMusicPlayer, showSearch) {
-        if (screen == TvScreen.HOME && !showControlCenter && !showMusicPlayer && !showSearch) homeFocusTrigger++
+    // Home takes the remote only while nothing is open over it; then focus goes back to the
+    // item the cursor was on (the cursor itself is kept in homeNav).
+    val setupShowing = loaded && !state.setupDone && screen == TvScreen.HOME
+    val homeInteractive = screen == TvScreen.HOME && !screensaverActive && !setupShowing &&
+        !showControlCenter && !showMusicPlayer && !showSearch && !showVoice && !showProfiles &&
+        menuFor == null && !showWeather && !askingPlace && placeResults == null && homeFolder == null &&
+        customizeApp == null && renamingApp == null && !namingFolder && renamingFolder == null &&
+        localPickerMode == null && pinFor == null && !editingName
+
+    fun activateCell(cell: HomeCell) {
+        when (cell) {
+            is HomeCell.App -> launch(cell.app)
+            is HomeCell.Folder -> homeFolder = cell.folder
+            HomeCell.Settings -> guarded { settingsPage = SettingsPage.HOME_SCREEN; screen = TvScreen.SETTINGS }
+            HomeCell.AllApps -> if (!kidsActive) screen = TvScreen.ALL_APPS
+        }
+    }
+
+    fun moveCell(kind: HomeRowKind, key: String, delta: Int) {
+        if (kind == HomeRowKind.DOCK) {
+            update { p ->
+                val list = (if (p.favoritePackages.isEmpty()) dockApps.map { it.packageName } else p.favoritePackages).toMutableList()
+                val i = list.indexOf(key); val t = i + delta
+                if (i >= 0 && t in list.indices) { val tmp = list[t]; list[t] = list[i]; list[i] = tmp }
+                p.copy(favoritePackages = list)
+            }
+        } else if (kind == HomeRowKind.APPS) {
+            val keys = homeCells.map { it.key }.toMutableList()
+            val i = keys.indexOf(key); val t = i + delta
+            if (i >= 0 && t in keys.indices) { val tmp = keys[t]; keys[t] = keys[i]; keys[i] = tmp }
+            update { it.copy(homeOrder = keys) }
+        }
+    }
+
+    fun onMenuPick(id: String, cell: HomeCell) {
+        menuFor = null
+        when (cell) {
+            is HomeCell.App -> {
+                val app = cell.app
+                val pkg = app.packageName
+                when {
+                    id == "open" -> launch(app)
+                    id == "move" -> homeNav.moving = cell.key
+                    id == "fav" -> {
+                        val wasFav = pkg in (if (profile.favoritePackages.isEmpty()) dockApps.map { it.packageName } else profile.favoritePackages)
+                        toast = if (wasFav) "Removed ${app.displayLabel} from Favourites" else "Added ${app.displayLabel} to Favourites"
+                        val dockNow = dockApps.map { it.packageName }
+                        update { p ->
+                            val base = if (p.favoritePackages.isEmpty()) dockNow else p.favoritePackages
+                            p.copy(favoritePackages = if (pkg in base) base - pkg else base + pkg)
+                        }
+                    }
+                    id.startsWith("folder:") -> {
+                        val i = id.removePrefix("folder:").toIntOrNull() ?: return
+                        update { p ->
+                            p.copy(folders = p.folders.mapIndexed { j, f ->
+                                if (j != i) f.copy(packages = f.packages - pkg)
+                                else f.copy(packages = if (pkg in f.packages) f.packages - pkg else f.packages + pkg)
+                            })
+                        }
+                    }
+                    id == "newfolder" -> { newFolderFor = pkg; namingFolder = true }
+                    id == "icon" -> {
+                        localPickerMode = "ICON:$pkg"
+                        if (mediaScanner.hasImagePermission()) scope.launch { scannedImages = withContext(Dispatchers.IO) { mediaScanner.scanLocalImages() } }
+                    }
+                    id == "reseticon" -> {
+                        appRepo.restoreOriginalIcon(pkg); iconRepo.clearMemory(); onIconsMutated()
+                        update { p -> p.copy(customIconPresets = p.customIconPresets - pkg) }
+                    }
+                    id == "rename" -> renamingApp = app
+                    id == "info" -> quickSettings.openAppDetails(pkg).onFailure { toast = it.message }
+                    id == "hide" -> {
+                        update { p -> p.copy(hiddenPackages = p.hiddenPackages + pkg, favoritePackages = p.favoritePackages - pkg) }
+                        toast = "${app.displayLabel} is hidden. Bring it back in Settings › Hidden Apps."
+                    }
+                    id == "disable" -> quickSettings.openAppDetails(pkg)
+                        .onSuccess { toast = "Choose Disable on this screen" }
+                        .onFailure { toast = it.message }
+                    id == "uninstall" -> quickSettings.uninstall(pkg).onFailure { toast = it.message }
+                }
+            }
+            is HomeCell.Folder -> when (id) {
+                "open" -> homeFolder = cell.folder
+                "move" -> homeNav.moving = cell.key
+                "renamefolder" -> renamingFolder = cell.folder
+                "deletefolder" -> update { p -> p.copy(folders = p.folders.filterNot { it.id == cell.folder.id }) }
+            }
+            else -> activateCell(cell)
+        }
     }
 
     val nowPlaying = resolveNowPlaying(mediaState, localAudioState)
@@ -429,29 +587,26 @@ fun LauncherRootScreen(
                     ) {
                         HomeScreen(
                             profile = profile,
-                            dockApps = dockApps,
-                            gridCells = homeGrid,
-                            time = clock,
+                            rows = homeRows,
+                            islandApps = islandApps,
+                            nav = homeNav,
+                            interactive = homeInteractive,
+                            focusTick = homeFocusTrigger,
                             wifiConnected = wifiConnected,
                             btOn = btOn,
                             weather = weather,
                             nowPlaying = nowPlaying,
-                            media = mediaState,
-                            focusTrigger = homeFocusTrigger,
-                            toast = toast,
+                            toast = null,
                             kidsMode = kidsActive,
-                            onLaunch = { launch(it) },
-                            onAppOptions = { customizeApp = it },
-                            onOpenFolder = { homeFolder = it },
-                            onOpenAllApps = { if (!kidsActive) screen = TvScreen.ALL_APPS },
-                            onOpenSearch = { if (!kidsActive) showSearch = true },
+                            onActivate = { activateCell(it) },
+                            onCellMenu = { cell, rect -> if (cell !is HomeCell.Settings && cell !is HomeCell.AllApps) { menuFromHome = true; menuFor = cell to rect } },
+                            onMoveCell = { kind, key, delta -> moveCell(kind, key, delta) },
+                            onLaunchShortcut = { launch(it) },
                             onOpenControlCenter = { guarded { showControlCenter = true } },
-                            onOpenSettings = { guarded { screen = TvScreen.SETTINGS } },
-                            onOpenPlayer = { showMusicPlayer = true },
-                            onPrevious = { transport({ localAudioPlayer.skipPrevious() }, { mediaBridge.skipPrevious() }) },
-                            onPlayPause = { transport({ localAudioPlayer.togglePlayPause() }, { mediaBridge.togglePlayPause() }) },
-                            onNext = { transport({ localAudioPlayer.skipNext() }, { mediaBridge.skipNext() }) },
-                            onOpenAccess = { openAccess() }
+                            onOpenWeather = { showWeather = true; if (weather == null && profile.weatherPlace.isNotBlank()) weatherRefresh++ },
+                            onNewWallpaper = { newWallpaper() },
+                            onOpenSearch = { if (!kidsActive) showSearch = true },
+                            onOpenPlayer = { showMusicPlayer = true }
                         )
                     }
                 }
@@ -469,7 +624,7 @@ fun LauncherRootScreen(
                         profile = profile,
                         installedApps = installedApps,
                         onLaunch = { launch(it) },
-                        onAppOptions = { customizeApp = it },
+                        onAppOptions = { menuFromHome = false; menuFor = HomeCell.App(it) to null },
                         onOpenSearch = { showSearch = true },
                         onClose = { screen = TvScreen.HOME }
                     )
@@ -541,15 +696,18 @@ fun LauncherRootScreen(
                             applyWallpaper = { id -> update { it.copy(activeWallpaperId = id, lastRotatedAtEpochMs = System.currentTimeMillis()) } },
                             nextWallpaper = { rotateWallpaper(1) },
                             addEmojiWallpaper = { spec ->
+                                scope.launch { com.micinematic.launcher.data.WallpaperActions.addAndApply(profileStore, com.micinematic.launcher.data.WallpaperActions.emojiEntry(spec)) }
+                            },
+                            newWallpaper = { newWallpaper() },
+                            wallpaperBusy = wallpaperBusy,
+                            clearOnlineWallpapers = {
                                 scope.launch {
+                                    withContext(Dispatchers.IO) { com.micinematic.launcher.data.OnlineWallpaperRepository(context).clearAll() }
                                     profileStore.updateState {
-                                        val id = "emoji_" + spec.toUri().hashCode().toUInt().toString(16)
-                                        val list = if (wallpapers.any { it.id == id }) wallpapers else wallpapers + LocalWallpaperEntry(
-                                            id = id, uriString = spec.toUri(), title = "Emoji ${spec.emoji}",
-                                            collection = WallpaperCollection.EMOJI, accentHex = spec.bottomArgb
-                                        )
-                                        copy(wallpapers = list, profiles = profiles.map { if (it.id == activeProfileId) it.copy(activeWallpaperId = id) else it })
+                                        val left = wallpapers.filterNot { it.collection == WallpaperCollection.ONLINE }
+                                        copy(wallpapers = left, profiles = profiles.map { pr -> if (left.none { it.id == pr.activeWallpaperId }) pr.copy(activeWallpaperId = left.first().id) else pr })
                                     }
+                                    toast = "Downloaded wallpapers cleared"
                                 }
                             },
                             removeWallpaper = { id ->
@@ -557,7 +715,7 @@ fun LauncherRootScreen(
                                     profileStore.updateState {
                                         copy(
                                             wallpapers = wallpapers.filterNot { it.id == id },
-                                            profiles = profiles.map { if (it.activeWallpaperId == id) it.copy(activeWallpaperId = "builtin_shri_ram_sita") else it }
+                                            profiles = profiles.map { if (it.activeWallpaperId == id) it.copy(activeWallpaperId = "gen_aurora") else it }
                                         )
                                     }
                                 }
@@ -656,12 +814,16 @@ fun LauncherRootScreen(
                         onOpenLauncherSettings = { showControlCenter = false; settingsPage = SettingsPage.HOME_SCREEN; screen = TvScreen.SETTINGS },
                         onOpenWifiPage = { showControlCenter = false; settingsPage = SettingsPage.WIFI; screen = TvScreen.SETTINGS },
                         onOpenBluetoothPage = { showControlCenter = false; settingsPage = SettingsPage.BLUETOOTH; screen = TvScreen.SETTINGS },
-                        onNextWallpaper = { rotateWallpaper(1) },
+                        onNewWallpaper = { newWallpaper() },
                         onOpenRecents = { showControlCenter = false; screen = TvScreen.RECENTS },
                         onStartStandby = { showControlCenter = false; onEnterScreensaver() },
+                        onOpenWeather = { showControlCenter = false; showWeather = true },
+                        onOpenSearch = { showControlCenter = false; showSearch = true },
+                        onToggleDark = { update { it.copy(themeMode = if (it.themeMode == "LIGHT") "DARK" else "LIGHT") } },
+                        onSaveTiles = { t -> update { it.copy(ccTiles = t) } },
                         onMessage = { toast = it },
                         onClose = { showControlCenter = false },
-                        modifier = Modifier.padding(top = 24.dp, end = 45.dp)
+                        modifier = Modifier.padding(top = 22.dp, end = 30.dp)
                     )
                 }
             }
@@ -676,7 +838,7 @@ fun LauncherRootScreen(
                         apps = live.packages.mapNotNull { map[it] },
                         profile = profile,
                         onLaunch = { homeFolder = null; launch(it) },
-                        onAppOptions = { customizeApp = it },
+                        onAppOptions = { menuFromHome = false; menuFor = HomeCell.App(it) to null },
                         onClose = { homeFolder = null }
                     )
                 }
@@ -797,12 +959,93 @@ fun LauncherRootScreen(
                         initialValue = "",
                         placeholder = "e.g. Movies",
                         accentColor = accentColor,
-                        onDismiss = { namingFolder = false },
+                        onDismiss = { namingFolder = false; newFolderFor = null },
                         onConfirm = { name ->
-                            if (name.isNotBlank()) update { p -> p.copy(folders = p.folders + FolderRecord("fld_${System.currentTimeMillis()}", name)) }
+                            val first = newFolderFor
+                            if (name.isNotBlank()) update { p ->
+                                p.copy(folders = p.folders.map { f -> if (first != null) f.copy(packages = f.packages - first) else f } +
+                                    FolderRecord("fld_${System.currentTimeMillis()}", name.trim(), listOfNotNull(first)))
+                            }
+                            newFolderFor = null
                             namingFolder = false
                         }
                     )
+                }
+
+                menuFor?.let { (cell, rect) ->
+                    val title = cellLabel(cell)
+                    val entries = when (cell) {
+                        is HomeCell.App -> appMenuEntries(
+                            isFavourite = cell.app.packageName in (if (profile.favoritePackages.isEmpty()) dockApps.map { it.packageName } else profile.favoritePackages),
+                            canMove = menuFromHome && screen == TvScreen.HOME,
+                            folders = profile.folders.map { it.name to (cell.app.packageName in it.packages) },
+                            hasCustomIcon = cell.app.customIconFilePath != null
+                        )
+                        is HomeCell.Folder -> folderMenuEntries()
+                        else -> emptyList()
+                    }
+                    GlassMenu(title = title, entries = entries, anchor = rect, onPick = { onMenuPick(it, cell) }, onDismiss = { menuFor = null })
+                }
+
+                if (showWeather) {
+                    WeatherCard(
+                        weather = weather,
+                        place = profile.weatherPlace,
+                        fahrenheit = profile.weatherFahrenheit,
+                        onChangePlace = { askingPlace = true },
+                        onRefresh = { weatherRefresh++; toast = "Updating the weather…" },
+                        onToggleUnit = { update { it.copy(weatherFahrenheit = !it.weatherFahrenheit) } },
+                        onClose = { showWeather = false }
+                    )
+                }
+
+                if (askingPlace) {
+                    FocusTrapBox(Modifier.fillMaxSize()) {
+                        TvKeyboardDialog(
+                            title = "City, town or area",
+                            initialValue = "",
+                            onDismiss = { askingPlace = false },
+                            onConfirm = { q ->
+                                askingPlace = false
+                                if (q.isNotBlank()) scope.launch {
+                                    weatherRepo.searchPlaces(q)
+                                        .onSuccess { list -> if (list.isEmpty()) toast = "Couldn't find $q. Check the spelling or try a nearby city." else placeResults = list }
+                                        .onFailure { toast = "Couldn't reach the weather service" }
+                                }
+                            }
+                        )
+                    }
+                }
+
+                placeResults?.let { list ->
+                    GlassMenu(
+                        title = "Choose your city",
+                        entries = list.mapIndexed { i, r -> MenuEntry("p$i", if (r.detail.isBlank()) r.name else "${r.name}, ${r.detail}", Icons.Rounded.LocationOn) },
+                        anchor = null,
+                        onPick = { id ->
+                            val r = list.getOrNull(id.removePrefix("p").toIntOrNull() ?: -1)
+                            placeResults = null
+                            if (r != null) {
+                                update { it.copy(weatherPlace = r.name, weatherLat = r.lat, weatherLon = r.lon) }
+                                scope.launch { delay(300); weatherRefresh++ }
+                            }
+                        },
+                        onDismiss = { placeResults = null }
+                    )
+                }
+
+                renamingFolder?.let { folder ->
+                    FocusTrapBox(Modifier.fillMaxSize()) {
+                        TvKeyboardDialog(
+                            title = "Folder name",
+                            initialValue = folder.name,
+                            onDismiss = { renamingFolder = null },
+                            onConfirm = { v ->
+                                renamingFolder = null
+                                if (v.isNotBlank()) update { p -> p.copy(folders = p.folders.map { if (it.id == folder.id) it.copy(name = v.trim()) else it }) }
+                            }
+                        )
+                    }
                 }
 
                 if (showMusicPlayer) {
@@ -936,8 +1179,20 @@ fun LauncherRootScreen(
                     )
                 }
             }
+            if (screen == TvScreen.HOME && !screensaverActive) GlobalToast(toast)
         }
     }
+}
+
+@Composable
+private fun BoxScope.GlobalToast(msg: String?) {
+    if (msg == null) return
+    Text(
+        msg, color = Color.White, fontSize = 12.sp,
+        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 28.dp).widthIn(max = 640.dp)
+            .liquidGlass(RoundedCornerShape(14.dp), strong = true)
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+    )
 }
 
 private const val BACKUP_FILE = "mi-cinematic-launcher-backup.json"

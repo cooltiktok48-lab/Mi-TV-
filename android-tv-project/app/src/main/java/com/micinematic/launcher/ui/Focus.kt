@@ -91,16 +91,18 @@ class OkPressDetector(
     fun handle(ev: KeyEvent, onClick: () -> Unit, onLong: (() -> Unit)?): Boolean {
         if (!ev.isOk()) return false
         if (ev.isDown) {
+            // A press that started on another screen (e.g. the hold that opened this menu).
+            if (!down && ev.nativeKeyEvent.repeatCount > 0) return true
             if (!down) {
                 down = true
                 longFired = false
                 job?.cancel()
                 if (onLong != null) job = scope.launch {
                     delay(longMs)
-                    if (down && !longFired) { longFired = true; onLong() }
+                    if (down && !longFired) { down = false; longFired = false; onLong() }
                 }
             } else if (onLong != null && !longFired && ev.nativeKeyEvent.isLongPress) {
-                longFired = true; job?.cancel(); onLong()
+                down = false; longFired = false; job?.cancel(); onLong()
             }
             return true
         }

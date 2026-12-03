@@ -31,17 +31,19 @@ fun TvKeyboardDialog(
     placeholder: String = "",
     password: Boolean = false,
     confirmLabel: String = "Done",
+    emojiFirst: Boolean = false,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit
 ) {
     BackHandler(onBack = onDismiss)
     var text by remember { mutableStateOf(initialValue) }
-    var mode by remember { mutableIntStateOf(0) } // 0 abc, 1 ABC, 2 123
+    var mode by remember { mutableIntStateOf(if (emojiFirst) 3 else 0) } // 0 abc, 1 ABC, 2 123, 3 emoji
     var reveal by remember { mutableStateOf(false) }
-    val rows = when (mode) {
-        0 -> listOf("1234567890", "qwertyuiop", "asdfghjkl@", "zxcvbnm.-_")
-        1 -> listOf("1234567890", "QWERTYUIOP", "ASDFGHJKL@", "ZXCVBNM.-_")
-        else -> listOf("1234567890", "!#$%&*()+=", "?/:;'\"<>[]", "{}^~`|\\,€₹")
+    val rows: List<List<String>> = when (mode) {
+        0 -> listOf("1234567890", "qwertyuiop", "asdfghjkl@", "zxcvbnm.-_").map { r -> r.map { it.toString() } }
+        1 -> listOf("1234567890", "QWERTYUIOP", "ASDFGHJKL@", "ZXCVBNM.-_").map { r -> r.map { it.toString() } }
+        2 -> listOf("1234567890", "!#$%&*()+=", "?/:;'\"<>[]", "{}^~`|\\,€₹").map { r -> r.map { it.toString() } }
+        else -> KEYBOARD_EMOJI
     }
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { delay(80); runCatching { first.requestFocus() } }
@@ -66,7 +68,7 @@ fun TvKeyboardDialog(
             rows.forEachIndexed { r, row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                     row.forEachIndexed { i, ch ->
-                        Key(ch.toString(), Modifier.weight(1f).then(if (r == 1 && i == 0) Modifier.focusRequester(first) else Modifier)) {
+                        Key(ch, Modifier.weight(1f).then(if (r == 1 && i == 0) Modifier.focusRequester(first) else Modifier)) {
                             text += ch
                             if (mode == 1) mode = 0
                         }
@@ -76,8 +78,15 @@ fun TvKeyboardDialog(
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                 Key(if (mode == 2) "abc" else if (mode == 1) "abc" else "ABC", Modifier.weight(1.2f)) { mode = if (mode == 0) 1 else 0 }
                 Key("123#", Modifier.weight(1.2f)) { mode = 2 }
+                Key("😀", Modifier.weight(1f)) { mode = 3 }
                 Key("Space", Modifier.weight(3f)) { text += " " }
-                Key("⌫", Modifier.weight(1.2f)) { if (text.isNotEmpty()) text = text.dropLast(1) }
+                Key("⌫", Modifier.weight(1.2f)) {
+                    if (text.isNotEmpty()) {
+                        // Delete a whole emoji / character, not half of one.
+                        val it = java.text.BreakIterator.getCharacterInstance(); it.setText(text)
+                        text = text.substring(0, it.preceding(text.length).coerceAtLeast(0))
+                    }
+                }
                 if (password) Key(if (reveal) "Hide" else "Show", Modifier.weight(1.2f)) { reveal = !reveal }
                 Key("Cancel", Modifier.weight(1.5f), onClick = onDismiss)
                 Key(confirmLabel, Modifier.weight(1.5f), strong = true) { onConfirm(text) }
@@ -149,3 +158,10 @@ fun PinDialog(
         }
     }
 }
+
+private val KEYBOARD_EMOJI: List<List<String>> = listOf(
+    listOf("❤️", "🧡", "💛", "💚", "💙", "💜", "🖤", "🤍", "⭐", "✨"),
+    listOf("🦊", "🐼", "🐯", "🦁", "🐨", "🐶", "🐱", "🐸", "🐧", "🦄"),
+    listOf("🌸", "🌻", "🍀", "🌙", "☀️", "🌊", "🔥", "⚡", "❄️", "🌈"),
+    listOf("🍿", "🎬", "🎮", "🎧", "⚽", "🏏", "🚀", "🪔", "🎉", "😀")
+)

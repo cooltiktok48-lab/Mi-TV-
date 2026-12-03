@@ -249,23 +249,25 @@ class ProfileStore(private val context: Context) {
     val stateFlow: Flow<PersistedLauncherState> = context.launcherDataStore.data
         .map { prefs -> prefs[key] ?: "" }
         .distinctUntilChanged()
-        .map { raw ->
-            val loaded = raw.takeIf { it.isNotEmpty() }?.let {
-                runCatching { json.decodeFromString<PersistedLauncherState>(it) }.getOrNull()
-            } ?: PersistedLauncherState()
-            val defaults = defaultBundledWallpapers()
-            // The old 1376x768 pictures bundled before 4.6 are gone: drop them from saved lists.
-            val kept = loaded.wallpapers.filterNot { it.uriString.startsWith("file:///android_asset/wallpapers/") }
-            val existingIds = kept.map { it.id }.toSet()
-            val merged = (defaults.filter { it.id !in existingIds } + kept).ifEmpty { defaults }
-            val ids = merged.map { it.id }.toSet()
-            val migrated = migrateHomeLayout(loaded)
-            migrated.copy(
-                wallpapers = merged,
-                profiles = migrated.profiles.map { if (it.activeWallpaperId in ids) it else it.copy(activeWallpaperId = merged.first().id) }
-            )
-        }
+        .map { raw -> decode(raw) }
         .flowOn(Dispatchers.Default)
+
+    private fun decode(raw: String): PersistedLauncherState {
+        val loaded = raw.takeIf { it.isNotEmpty() }?.let {
+            runCatching { json.decodeFromString<PersistedLauncherState>(it) }.getOrNull()
+        } ?: PersistedLauncherState()
+        val defaults = defaultBundledWallpapers()
+        // The old 1376x768 pictures bundled before 4.6 are gone: drop them from saved lists.
+        val kept = loaded.wallpapers.filterNot { it.uriString.startsWith("file:///android_asset/wallpapers/") }
+        val existingIds = kept.map { it.id }.toSet()
+        val merged = (defaults.filter { it.id !in existingIds } + kept).ifEmpty { defaults }
+        val ids = merged.map { it.id }.toSet()
+        val migrated = migrateHomeLayout(loaded)
+        return migrated.copy(
+            wallpapers = merged,
+            profiles = migrated.profiles.map { if (it.activeWallpaperId in ids) it else it.copy(activeWallpaperId = merged.first().id) }
+        )
+    }
 
     /**
      * Revision 1 (Phase 1 Home): the clock becomes the compact frosted pill in the top-right
@@ -305,19 +307,18 @@ class ProfileStore(private val context: Context) {
         context.launcherDataStore.edit { it[key] = json.encodeToString(state) }
     }
 
+    /** Atomic read-change-write (DataStore runs edits one at a time), so two quick changes never overwrite each other. */
     suspend fun updateState(transform: PersistedLauncherState.() -> PersistedLauncherState) {
-        val current = readSnapshot()
-        save(current.transform())
+        context.launcherDataStore.edit { prefs ->
+            val current = decode(prefs[key] ?: "")
+            prefs[key] = json.encodeToString(current.transform())
+        }
     }
 
     suspend fun updateActiveProfile(transform: LauncherProfileConfig.() -> LauncherProfileConfig) {
-        val current = readSnapshot()
-        val updated = current.copy(
-            profiles = current.profiles.map {
-                if (it.id == current.activeProfileId) it.transform() else it
-            }
-        )
-        save(updated)
+        updateState {
+            copy(profiles = profiles.map { if (it.id == activeProfileId) it.transform() else it })
+        }
     }
 
     suspend fun resetDefaults() {

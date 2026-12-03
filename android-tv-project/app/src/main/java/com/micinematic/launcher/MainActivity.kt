@@ -163,7 +163,8 @@ class MainActivity : ComponentActivity() {
                 localAudioPlayer = localAudioPlayer,
                 quickSettings = quickSettings,
                 versionName = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "",
-                lastInteractionMs = lastInteractionMs.longValue,
+                // A lambda, so a key press doesn't recompose the whole launcher.
+                lastInteraction = { lastInteractionMs.longValue },
                 screensaverActive = screensaverActive.value,
                 appRefreshTick = appRefreshTick.intValue,
                 resumeTick = resumeTick.intValue,
