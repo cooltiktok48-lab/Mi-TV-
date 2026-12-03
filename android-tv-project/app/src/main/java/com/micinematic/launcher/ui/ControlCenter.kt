@@ -394,8 +394,7 @@ fun ControlCenterPanel(
                 }
             }
             Text("OK adds · Back returns", color = Color(0x80FFFFFF), fontSize = 10.sp, modifier = Modifier.padding(6.dp))
-            return@Column
-        }
+        } else {
 
         // Tiles, absolutely placed by the packer. Scrolls so the focused tile stays visible.
         val gridH = rowH * gridRows + gap * (gridRows - 1f).coerceAtLeast(0f)
@@ -463,6 +462,7 @@ fun ControlCenterPanel(
             color = Color(0x80FFFFFF), fontSize = 10.sp, textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
         )
+        }
     }
 }
 

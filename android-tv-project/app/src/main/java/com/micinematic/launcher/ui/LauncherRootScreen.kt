@@ -833,45 +833,53 @@ fun LauncherRootScreen(
                 homeFolder?.let { folder ->
                     val live = profile.folders.firstOrNull { it.id == folder.id } ?: folder
                     val map = installedApps.associateBy { it.packageName }
-                    FolderOverlay(
-                        folder = live,
-                        apps = live.packages.mapNotNull { map[it] },
-                        profile = profile,
-                        onLaunch = { homeFolder = null; launch(it) },
-                        onAppOptions = { menuFromHome = false; menuFor = HomeCell.App(it) to null },
-                        onClose = { homeFolder = null }
-                    )
+                    Box(Modifier.fillMaxSize().focusTrap()) {
+                        FolderOverlay(
+                            folder = live,
+                            apps = live.packages.mapNotNull { map[it] },
+                            profile = profile,
+                            onLaunch = { homeFolder = null; launch(it) },
+                            onAppOptions = { menuFromHome = false; menuFor = HomeCell.App(it) to null },
+                            onClose = { homeFolder = null }
+                        )
+                    }
                 }
 
                 if (loaded && !state.setupDone && screen == TvScreen.HOME) {
-                    SetupFlow(
-                        profile = profile,
-                        isDefaultLauncher = remember(resumeTick) { quickSettings.isDefaultLauncher() },
-                        hasUsageAccess = remember(resumeTick) { quickSettings.hasUsageAccess() },
-                        notificationAccessOn = remember(resumeTick) { mediaBridge.isNotificationListenerEnabled() },
-                        hasLocation = remember(resumeTick, permissionTick) { radio.hasLocationPermission() },
-                        onEditName = { editingName = true },
-                        update = { t -> update(t) },
-                        openUsageAccess = { quickSettings.openUsageAccessSettings().onFailure { toast = it.message } },
-                        openNotificationAccess = { openAccess() },
-                        requestLocation = onRequestLocationPermission,
-                        openDefaultHome = { quickSettings.openDefaultHomeSelector().onFailure { toast = it.message } },
-                        onFinish = { scope.launch { profileStore.updateState { copy(setupDone = true) } }; homeFocusTrigger++ }
-                    )
+                    Box(Modifier.fillMaxSize().focusTrap()) {
+                        SetupFlow(
+                            profile = profile,
+                            isDefaultLauncher = remember(resumeTick) { quickSettings.isDefaultLauncher() },
+                            hasUsageAccess = remember(resumeTick) { quickSettings.hasUsageAccess() },
+                            notificationAccessOn = remember(resumeTick) { mediaBridge.isNotificationListenerEnabled() },
+                            hasLocation = remember(resumeTick, permissionTick) { radio.hasLocationPermission() },
+                            onEditName = { editingName = true },
+                            update = { t -> update(t) },
+                            openUsageAccess = { quickSettings.openUsageAccessSettings().onFailure { toast = it.message } },
+                            openNotificationAccess = { openAccess() },
+                            requestLocation = onRequestLocationPermission,
+                            openDefaultHome = { quickSettings.openDefaultHomeSelector().onFailure { toast = it.message } },
+                            onFinish = { scope.launch { profileStore.updateState { copy(setupDone = true) } }; homeFocusTrigger++ }
+                        )
+                    }
                 }
 
                 if (editingName) {
-                    TvKeyboardDialog(
-                        title = "Your name",
-                        initialValue = profile.name,
-                        onDismiss = { editingName = false },
-                        onConfirm = { v -> editingName = false; if (v.isNotBlank()) update { it.copy(name = v.trim()) } }
-                    )
+                    Box(Modifier.fillMaxSize().focusTrap()) {
+                        TvKeyboardDialog(
+                            title = "Your name",
+                            initialValue = profile.name,
+                            onDismiss = { editingName = false },
+                            onConfirm = { v -> editingName = false; if (v.isNotBlank()) update { it.copy(name = v.trim()) } }
+                        )
+                    }
                 }
 
                 pinFor?.let { action ->
-                    PinDialog("Enter your 4-digit PIN", "Kids Mode is on", onDismiss = { pinFor = null }) { pin ->
-                        if (pin == profile.kidsPin) { pinFor = null; action() } else toast = "Wrong PIN, try again"
+                    Box(Modifier.fillMaxSize().focusTrap()) {
+                        PinDialog("Enter your 4-digit PIN", "Kids Mode is on", onDismiss = { pinFor = null }) { pin ->
+                            if (pin == profile.kidsPin) { pinFor = null; action() } else toast = "Wrong PIN, try again"
+                        }
                     }
                 }
 
@@ -936,40 +944,44 @@ fun LauncherRootScreen(
                 }
 
                 renamingApp?.let { app ->
-                    TvOnScreenKeyboardDialog(
-                        title = "Rename ${app.label}",
-                        initialValue = app.displayLabel,
-                        placeholder = app.label,
-                        accentColor = accentColor,
-                        onDismiss = { renamingApp = null },
-                        onConfirm = { newLabel ->
-                            update { p ->
-                                val next = p.customLabels.toMutableMap()
-                                if (newLabel.isBlank()) next.remove(app.packageName) else next[app.packageName] = newLabel
-                                p.copy(customLabels = next)
+                    Box(Modifier.fillMaxSize().focusTrap()) {
+                        TvOnScreenKeyboardDialog(
+                            title = "Rename ${app.label}",
+                            initialValue = app.displayLabel,
+                            placeholder = app.label,
+                            accentColor = accentColor,
+                            onDismiss = { renamingApp = null },
+                            onConfirm = { newLabel ->
+                                update { p ->
+                                    val next = p.customLabels.toMutableMap()
+                                    if (newLabel.isBlank()) next.remove(app.packageName) else next[app.packageName] = newLabel
+                                    p.copy(customLabels = next)
+                                }
+                                renamingApp = null
                             }
-                            renamingApp = null
-                        }
-                    )
+                        )
+                    }
                 }
 
                 if (namingFolder) {
-                    TvOnScreenKeyboardDialog(
-                        title = "New folder name",
-                        initialValue = "",
-                        placeholder = "e.g. Movies",
-                        accentColor = accentColor,
-                        onDismiss = { namingFolder = false; newFolderFor = null },
-                        onConfirm = { name ->
-                            val first = newFolderFor
-                            if (name.isNotBlank()) update { p ->
-                                p.copy(folders = p.folders.map { f -> if (first != null) f.copy(packages = f.packages - first) else f } +
-                                    FolderRecord("fld_${System.currentTimeMillis()}", name.trim(), listOfNotNull(first)))
+                    Box(Modifier.fillMaxSize().focusTrap()) {
+                        TvOnScreenKeyboardDialog(
+                            title = "New folder name",
+                            initialValue = "",
+                            placeholder = "e.g. Movies",
+                            accentColor = accentColor,
+                            onDismiss = { namingFolder = false; newFolderFor = null },
+                            onConfirm = { name ->
+                                val first = newFolderFor
+                                if (name.isNotBlank()) update { p ->
+                                    p.copy(folders = p.folders.map { f -> if (first != null) f.copy(packages = f.packages - first) else f } +
+                                        FolderRecord("fld_${System.currentTimeMillis()}", name.trim(), listOfNotNull(first)))
+                                }
+                                newFolderFor = null
+                                namingFolder = false
                             }
-                            newFolderFor = null
-                            namingFolder = false
-                        }
-                    )
+                        )
+                    }
                 }
 
                 menuFor?.let { (cell, rect) ->
@@ -1050,133 +1062,143 @@ fun LauncherRootScreen(
 
                 if (showMusicPlayer) {
                     BackHandler { showMusicPlayer = false }
-                    MusicPlayerScreen(
-                        mediaState = mediaState,
-                        localAudioState = localAudioState,
-                        hasAudioPermission = mediaScanner.hasAudioPermission(),
-                        mediaBridge = mediaBridge,
-                        localAudioPlayer = localAudioPlayer,
-                        accentColor = accentColor,
-                        onRequestAudioPermission = onRequestStoragePermission,
-                        onScanLocalAudio = { localAudioPlayer.setTracks(mediaScanner.scanLocalAudio()) },
-                        onOpenAllApps = { screen = TvScreen.ALL_APPS },
-                        onClose = { showMusicPlayer = false }
-                    )
+                    Box(Modifier.fillMaxSize().focusTrap()) {
+                        MusicPlayerScreen(
+                            mediaState = mediaState,
+                            localAudioState = localAudioState,
+                            hasAudioPermission = mediaScanner.hasAudioPermission(),
+                            mediaBridge = mediaBridge,
+                            localAudioPlayer = localAudioPlayer,
+                            accentColor = accentColor,
+                            onRequestAudioPermission = onRequestStoragePermission,
+                            onScanLocalAudio = { localAudioPlayer.setTracks(mediaScanner.scanLocalAudio()) },
+                            onOpenAllApps = { screen = TvScreen.ALL_APPS },
+                            onClose = { showMusicPlayer = false }
+                        )
+                    }
                 }
 
                 if (showSearch) {
                     BackHandler(enabled = !showVoice) { showSearch = false }
-                    SearchOverlay(
-                        profile = profile,
-                        installedApps = installedApps,
-                        wallpapers = state.wallpapers,
-                        appRepo = appRepo,
-                        accentColor = accentColor,
-                        onLaunchApp = { launch(it) },
-                        onOpenWatchlistPackage = { pkg -> appRepo.launchApp(pkg) },
-                        onApplyWallpaper = { id -> update { it.copy(activeWallpaperId = id) } },
-                        onSaveHistory = { term ->
-                            if (profile.saveSearchHistory) update { p -> p.copy(searchHistory = (listOf(term) + p.searchHistory.filter { it != term }).take(8)) }
-                        },
-                        onClearHistory = { update { it.copy(searchHistory = emptyList()) } },
-                        onOpenVoice = { showVoice = true },
-                        onClose = { showSearch = false }
-                    )
+                    Box(Modifier.fillMaxSize().focusTrap()) {
+                        SearchOverlay(
+                            profile = profile,
+                            installedApps = installedApps,
+                            wallpapers = state.wallpapers,
+                            appRepo = appRepo,
+                            accentColor = accentColor,
+                            onLaunchApp = { launch(it) },
+                            onOpenWatchlistPackage = { pkg -> appRepo.launchApp(pkg) },
+                            onApplyWallpaper = { id -> update { it.copy(activeWallpaperId = id) } },
+                            onSaveHistory = { term ->
+                                if (profile.saveSearchHistory) update { p -> p.copy(searchHistory = (listOf(term) + p.searchHistory.filter { it != term }).take(8)) }
+                            },
+                            onClearHistory = { update { it.copy(searchHistory = emptyList()) } },
+                            onOpenVoice = { showVoice = true },
+                            onClose = { showSearch = false }
+                        )
+                    }
                 }
 
                 if (showVoice) {
                     BackHandler { onStopVoice(); showVoice = false }
-                    VoiceOverlay(
-                        micOffMode = profile.micOffMode,
-                        hasMicPermission = hasMicPermission,
-                        listening = voiceListening,
-                        partialTranscript = voicePartial,
-                        voiceError = voiceError,
-                        history = voiceHistory,
-                        pendingConfirmLabel = pendingVoiceConfirm?.first,
-                        accentColor = accentColor,
-                        onToggleMicOff = { update { it.copy(micOffMode = !it.micOffMode) } },
-                        onRequestMicPermission = onRequestMicPermission,
-                        onStartListening = onStartVoice,
-                        onStopListening = onStopVoice,
-                        onRunQuickCommand = { executeVoiceCommand(it) },
-                        onConfirmPending = { pendingVoiceConfirm?.second?.invoke(); pendingVoiceConfirm = null },
-                        onCancelPending = { pendingVoiceConfirm = null },
-                        onClearHistory = onClearVoiceHistory,
-                        onClose = { onStopVoice(); showVoice = false }
-                    )
+                    Box(Modifier.fillMaxSize().focusTrap()) {
+                        VoiceOverlay(
+                            micOffMode = profile.micOffMode,
+                            hasMicPermission = hasMicPermission,
+                            listening = voiceListening,
+                            partialTranscript = voicePartial,
+                            voiceError = voiceError,
+                            history = voiceHistory,
+                            pendingConfirmLabel = pendingVoiceConfirm?.first,
+                            accentColor = accentColor,
+                            onToggleMicOff = { update { it.copy(micOffMode = !it.micOffMode) } },
+                            onRequestMicPermission = onRequestMicPermission,
+                            onStartListening = onStartVoice,
+                            onStopListening = onStopVoice,
+                            onRunQuickCommand = { executeVoiceCommand(it) },
+                            onConfirmPending = { pendingVoiceConfirm?.second?.invoke(); pendingVoiceConfirm = null },
+                            onCancelPending = { pendingVoiceConfirm = null },
+                            onClearHistory = onClearVoiceHistory,
+                            onClose = { onStopVoice(); showVoice = false }
+                        )
+                    }
                 }
 
                 if (showProfiles) {
                     BackHandler { showProfiles = false }
-                    ProfileSwitcherOverlay(
-                        profiles = state.profiles,
-                        activeProfileId = state.activeProfileId,
-                        accentColor = accentColor,
-                        onSelectProfile = { id -> scope.launch { profileStore.updateState { copy(activeProfileId = id) } } },
-                        onCreateProfile = { name ->
-                            scope.launch {
-                                val newProf = LauncherProfileConfig(id = "prof_${System.currentTimeMillis()}", name = name, activeWallpaperId = profile.activeWallpaperId)
-                                profileStore.updateState { copy(activeProfileId = newProf.id, profiles = profiles + newProf) }
-                            }
-                        },
-                        onRenameProfile = { id, newName ->
-                            scope.launch { profileStore.updateState { copy(profiles = profiles.map { if (it.id == id) it.copy(name = newName) else it }) } }
-                        },
-                        onDeleteProfile = { id ->
-                            scope.launch {
-                                profileStore.updateState {
-                                    if (profiles.size <= 1) this else {
-                                        val rem = profiles.filterNot { it.id == id }
-                                        copy(profiles = rem, activeProfileId = if (activeProfileId == id) rem.first().id else activeProfileId)
+                    Box(Modifier.fillMaxSize().focusTrap()) {
+                        ProfileSwitcherOverlay(
+                            profiles = state.profiles,
+                            activeProfileId = state.activeProfileId,
+                            accentColor = accentColor,
+                            onSelectProfile = { id -> scope.launch { profileStore.updateState { copy(activeProfileId = id) } } },
+                            onCreateProfile = { name ->
+                                scope.launch {
+                                    val newProf = LauncherProfileConfig(id = "prof_${System.currentTimeMillis()}", name = name, activeWallpaperId = profile.activeWallpaperId)
+                                    profileStore.updateState { copy(activeProfileId = newProf.id, profiles = profiles + newProf) }
+                                }
+                            },
+                            onRenameProfile = { id, newName ->
+                                scope.launch { profileStore.updateState { copy(profiles = profiles.map { if (it.id == id) it.copy(name = newName) else it }) } }
+                            },
+                            onDeleteProfile = { id ->
+                                scope.launch {
+                                    profileStore.updateState {
+                                        if (profiles.size <= 1) this else {
+                                            val rem = profiles.filterNot { it.id == id }
+                                            copy(profiles = rem, activeProfileId = if (activeProfileId == id) rem.first().id else activeProfileId)
+                                        }
                                     }
                                 }
-                            }
-                        },
-                        onClose = { showProfiles = false }
-                    )
+                            },
+                            onClose = { showProfiles = false }
+                        )
+                    }
                 }
 
                 if (localPickerMode != null) {
                     val mode = localPickerMode!!
                     val isWallpaper = mode == "WALLPAPER"
                     val targetPkg = mode.removePrefix("ICON:")
-                    LocalImagePickerDialog(
-                        title = if (isWallpaper) "Choose a wallpaper from this TV" else "Choose a custom app icon",
-                        hasPermission = mediaScanner.hasImagePermission(),
-                        images = scannedImages,
-                        accentColor = accentColor,
-                        onRequestPermission = onRequestStoragePermission,
-                        onRefreshScan = { scope.launch { scannedImages = withContext(Dispatchers.IO) { mediaScanner.scanLocalImages() } } },
-                        onOpenSystemPicker = {
-                            if (isWallpaper) onOpenSafWallpaperPicker(WallpaperCollection.CUSTOM) else onOpenSafIconPicker(targetPkg)
-                            localPickerMode = null
-                        },
-                        onSelectImage = { img ->
-                            if (isWallpaper) {
-                                scope.launch {
-                                    val entry = LocalWallpaperEntry(
-                                        id = "local_${img.id}_${System.currentTimeMillis()}",
-                                        uriString = img.uri.toString(),
-                                        title = img.displayName,
-                                        collection = WallpaperCollection.CUSTOM
-                                    )
-                                    profileStore.updateState {
-                                        copy(
-                                            wallpapers = listOf(entry) + wallpapers,
-                                            profiles = profiles.map { if (it.id == activeProfileId) it.copy(activeWallpaperId = entry.id) else it }
+                    Box(Modifier.fillMaxSize().focusTrap()) {
+                        LocalImagePickerDialog(
+                            title = if (isWallpaper) "Choose a wallpaper from this TV" else "Choose a custom app icon",
+                            hasPermission = mediaScanner.hasImagePermission(),
+                            images = scannedImages,
+                            accentColor = accentColor,
+                            onRequestPermission = onRequestStoragePermission,
+                            onRefreshScan = { scope.launch { scannedImages = withContext(Dispatchers.IO) { mediaScanner.scanLocalImages() } } },
+                            onOpenSystemPicker = {
+                                if (isWallpaper) onOpenSafWallpaperPicker(WallpaperCollection.CUSTOM) else onOpenSafIconPicker(targetPkg)
+                                localPickerMode = null
+                            },
+                            onSelectImage = { img ->
+                                if (isWallpaper) {
+                                    scope.launch {
+                                        val entry = LocalWallpaperEntry(
+                                            id = "local_${img.id}_${System.currentTimeMillis()}",
+                                            uriString = img.uri.toString(),
+                                            title = img.displayName,
+                                            collection = WallpaperCollection.CUSTOM
                                         )
+                                        profileStore.updateState {
+                                            copy(
+                                                wallpapers = listOf(entry) + wallpapers,
+                                                profiles = profiles.map { if (it.id == activeProfileId) it.copy(activeWallpaperId = entry.id) else it }
+                                            )
+                                        }
                                     }
+                                } else {
+                                    appRepo.saveCustomIconFromUri(targetPkg, img.uri)
+                                    iconRepo.clearMemory()
+                                    onIconsMutated()
                                 }
-                            } else {
-                                appRepo.saveCustomIconFromUri(targetPkg, img.uri)
-                                iconRepo.clearMemory()
-                                onIconsMutated()
-                            }
-                            localPickerMode = null
-                        },
-                        onDismiss = { localPickerMode = null }
-                    )
+                                localPickerMode = null
+                            },
+                            onDismiss = { localPickerMode = null }
+                        )
+                    }
                 }
             }
             if (screen == TvScreen.HOME && !screensaverActive) GlobalToast(toast)

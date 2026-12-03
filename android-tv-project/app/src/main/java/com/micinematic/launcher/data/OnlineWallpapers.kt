@@ -115,7 +115,7 @@ class OnlineWallpaperRepository(private val context: Context) {
                 "&prop=imageinfo&iiprop=url%7Csize%7Cmime&iiurlwidth=${if (prefer4k) 3840 else 2560}"
             val pages = JSONObject(get(url)).optJSONObject("query")?.optJSONObject("pages")
             pages?.keys()?.asSequence()?.mapNotNull { k ->
-                val pg = pages.getJSONObject(k)
+                val pg = pages!!.getJSONObject(k)
                 val ii = pg.optJSONArray("imageinfo")?.optJSONObject(0) ?: return@mapNotNull null
                 val mime = ii.optString("mime")
                 if (mime != "image/jpeg" && mime != "image/png") return@mapNotNull null

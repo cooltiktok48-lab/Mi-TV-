@@ -106,7 +106,7 @@ fun AppTileArt(app: InstalledTvApp, width: Dp, corner: Dp, modifier: Modifier = 
 }
 
 private val TileRim = listOf(Color(0x66FFFFFF), Color(0x1FFFFFFF), Color(0x0DFFFFFF), Color(0x1AFFFFFF), Color(0x33FFFFFF))
-private val TileRimFocused = listOf(Color(0xFFFFFFFF), Color(0x99FFFFFF), Color(0x66FFFFFF), Color(0x88FFFFFF), Color(0xDDFFFFFF))
+private val TileRimFocused = listOf(Color(0xFFFFFFFF), Color(0xEEFFFFFF), Color(0xCCFFFFFF), Color(0xE6FFFFFF), Color(0xFFFFFFFF))
 
 /**
  * A focusable 5:3 tile with the tvOS focus look: lift + zoom, soft shadow, a light sweep across
@@ -208,7 +208,7 @@ fun TvTileFrame(
             ) { art() }
             Box(
                 Modifier.fillMaxSize().border(
-                    width = if (focused) 1.6.dp else 1.dp,
+                    width = if (focused) 2.5.dp else 1.dp,
                     brush = Brush.linearGradient(if (focused) TileRimFocused else TileRim),
                     shape = shape
                 )
