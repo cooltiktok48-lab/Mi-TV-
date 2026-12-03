@@ -13,6 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -43,19 +44,22 @@ fun WeatherCard(
     onChangePlace: () -> Unit,
     onRefresh: () -> Unit,
     onToggleUnit: () -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    active: Boolean = true
 ) {
     val scope = rememberCoroutineScope()
     val ok = remember { OkPressDetector(scope) }
     val req = remember { FocusRequester() }
     val buttons = if (place.isBlank()) listOf("PLACE") else listOf("PLACE", "UNIT", "REFRESH")
     var sel by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) { repeat(5) { delay(30); if (runCatching { req.requestFocus() }.isSuccess) return@LaunchedEffect } }
+    // Takes the remote back after the city keyboard / list closes.
+    LaunchedEffect(active) { if (active) repeat(5) { delay(40); if (runCatching { req.requestFocus() }.isSuccess) return@LaunchedEffect } }
 
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier.fillMaxSize().background(Color(0x66000000))
             .focusRequester(req)
+            .focusProperties { canFocus = active }
             .onKeyEvent { ev ->
                 if (ok.handle(ev, onClick = {
                         when (buttons.getOrNull(sel)) { "PLACE" -> onChangePlace(); "UNIT" -> onToggleUnit(); "REFRESH" -> onRefresh() }

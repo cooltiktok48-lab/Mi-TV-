@@ -1007,7 +1007,8 @@ fun LauncherRootScreen(
                         onChangePlace = { askingPlace = true },
                         onRefresh = { weatherRefresh++; toast = "Updating the weather…" },
                         onToggleUnit = { update { it.copy(weatherFahrenheit = !it.weatherFahrenheit) } },
-                        onClose = { showWeather = false }
+                        onClose = { showWeather = false },
+                        active = !askingPlace && placeResults == null
                     )
                 }
 

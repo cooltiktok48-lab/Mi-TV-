@@ -222,6 +222,11 @@ fun HomeScreen(
     fun currentCell(): HomeCell? = rows.getOrNull(nav.row)?.cells?.getOrNull(nav.col)
 
     fun onKey(ev: androidx.compose.ui.input.key.KeyEvent): Boolean {
+        // Rows can change under the cursor (an app was hidden or uninstalled): stay inside them.
+        if (rows.isEmpty()) nav.row = -1
+        if (nav.row >= rows.size) nav.row = rows.lastIndex
+        if (nav.row >= 0) nav.col = nav.col.coerceIn(0, (rows[nav.row].cells.size - 1).coerceAtLeast(0))
+        if (topItems.isNotEmpty()) nav.top = nav.top.coerceIn(0, topItems.lastIndex)
         if (ok.handle(ev,
                 onClick = {
                     if (nav.moving != null) { nav.moving = null; return@handle }
