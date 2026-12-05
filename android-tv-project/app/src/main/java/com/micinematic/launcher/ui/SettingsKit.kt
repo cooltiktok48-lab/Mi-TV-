@@ -81,8 +81,11 @@ fun SettingsGroup(
 fun SettingsIconBadge(icon: ImageVector, color: Color, size: Int = 26) {
     Box(
         contentAlignment = Alignment.Center,
-        modifier = Modifier.size(size.dp).clip(RoundedCornerShape((size * 0.26f).dp)).background(color)
-    ) { Icon(icon, null, tint = Color.White, modifier = Modifier.size((size * 0.62f).dp)) }
+        modifier = Modifier.size(size.dp)
+    ) {
+        // Plain glyph in the row's colour: no background box (Phase 5).
+        Icon(icon, null, tint = color, modifier = Modifier.size((size * 0.82f).dp))
+    }
 }
 
 @Composable

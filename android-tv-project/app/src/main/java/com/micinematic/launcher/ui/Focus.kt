@@ -36,6 +36,7 @@ fun Modifier.focusTrap(): Modifier = this
  * `exit = Cancel` also blocks requestFocus() on nodes outside the group, which is what made
  * presses look ignored and the Topic keyboard untypeable.
  */
+@OptIn(ExperimentalComposeUiApi::class)
 fun trapExit(dir: FocusDirection): FocusRequester = when (dir) {
     FocusDirection.Up, FocusDirection.Down, FocusDirection.Left, FocusDirection.Right,
     FocusDirection.Next, FocusDirection.Previous -> FocusRequester.Cancel

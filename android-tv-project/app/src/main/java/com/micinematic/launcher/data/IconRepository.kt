@@ -41,10 +41,10 @@ data class IconPackInfo(val packageName: String, val label: String)
 class IconRepository(private val context: Context) {
 
     private val pm: PackageManager = context.packageManager
-    private val memory = object : LruCache<String, LoadedIcon>(28 * 1024 * 1024) {
+    private val memory = object : LruCache<String, LoadedIcon>(16 * 1024 * 1024) {
         override fun sizeOf(key: String, value: LoadedIcon): Int = value.bitmap.byteCount
     }
-    private val diskDir = File(context.cacheDir, "icon_cache_v2").apply { mkdirs() }
+    private val diskDir = File(context.cacheDir, "icon_cache_v3").apply { mkdirs() }
     private val packMutex = Mutex()
     private var loadedPackName: String? = null
     private var packResources: Resources? = null
@@ -102,7 +102,8 @@ class IconRepository(private val context: Context) {
         // 3) The app's own icon (adaptive icons fill the squircle edge to edge).
         if (rendered == null) {
             val component = android.content.ComponentName(app.packageName, app.activityName)
-            val icon: Drawable? = runCatching { pm.getActivityIcon(component) }.getOrNull()
+            val icon: Drawable? = hiResIcon(app.packageName, component)
+                ?: runCatching { pm.getActivityIcon(component) }.getOrNull()
                 ?: runCatching { pm.getApplicationIcon(app.packageName) }.getOrNull()
             val banner: Drawable? = if (icon == null) {
                 runCatching { pm.getActivityBanner(component) ?: pm.getApplicationBanner(app.packageName) }.getOrNull()
@@ -121,10 +122,10 @@ class IconRepository(private val context: Context) {
 
     // ---------------------------------------------------------------- 5:3 tvOS tiles
 
-    private val tileMemory = object : LruCache<String, LoadedIcon>(48 * 1024 * 1024) {
+    private val tileMemory = object : LruCache<String, LoadedIcon>(40 * 1024 * 1024) {
         override fun sizeOf(key: String, value: LoadedIcon): Int = value.bitmap.byteCount
     }
-    private val tileDiskDir = File(context.cacheDir, "tile_cache_v2").apply { mkdirs() }
+    private val tileDiskDir = File(context.cacheDir, "tile_cache_v3").apply { mkdirs() }
 
     private fun tileKey(app: InstalledTvApp, packPkg: String, style: String): String {
         val custom = app.customIconFilePath?.let { File(it).lastModified() } ?: 0L
@@ -169,6 +170,7 @@ class IconRepository(private val context: Context) {
     private suspend fun renderTile(app: InstalledTvApp, packPkg: String, style: String): Bitmap? {
         val out = Bitmap.createBitmap(TILE_W, TILE_H, Bitmap.Config.ARGB_8888)
         val c = Canvas(out)
+        val smooth = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
         app.customIconFilePath?.let { path ->
             val src = BitmapFactory.decodeFile(path)
             if (src != null) {
@@ -177,81 +179,101 @@ class IconRepository(private val context: Context) {
             }
         }
         val component = android.content.ComponentName(app.packageName, app.activityName)
-        val banner = if (packPkg.isBlank()) runCatching { pm.getActivityBanner(component) ?: pm.getApplicationBanner(app.packageName) }.getOrNull() else null
-        if (banner != null) {
-            val bb = renderDrawable(banner, TILE_W, TILE_H)
-            if (style == "BANNER" || isGoodBanner(banner, bb)) {
+
+        // 1) The app's own TV banner, at full (xxxhdpi) resolution, whenever it has one.
+        val banner = if (packPkg.isBlank()) hiResBanner(app.packageName, component) else null
+        if (banner != null && banner.intrinsicWidth > 0 && banner.intrinsicHeight > 0) {
+            val iw = banner.intrinsicWidth; val ih = banner.intrinsicHeight
+            val probe = renderDrawable(banner, 160, 90)
+            val opaque = isMostlyOpaqueEdges(probe)
+            if (opaque) {
+                c.drawColor(edgeColor(probe) ?: dominantColor(probe, app.dominantColorHex.toInt()))
                 // Cover-crop the 16:9 banner to 5:3 so it fills the tile edge to edge.
-                c.drawColor(edgeColor(bb) ?: dominantColor(bb, app.dominantColorHex.toInt()))
-                val iw = banner.intrinsicWidth.coerceAtLeast(1); val ih = banner.intrinsicHeight.coerceAtLeast(1)
                 val scale = maxOf(TILE_W.toFloat() / iw, TILE_H.toFloat() / ih)
                 val dw = (iw * scale).toInt(); val dh = (ih * scale).toInt()
-                val save = c.save()
                 banner.setBounds((TILE_W - dw) / 2, (TILE_H - dh) / 2, (TILE_W + dw) / 2, (TILE_H + dh) / 2)
-                banner.draw(c)
-                c.restoreToCount(save)
-                drawGloss(c, 0.6f)
-                return out
+            } else {
+                // Transparent logo banner: put it on a clean gradient in its own colours.
+                paintGradient(c, paletteColor(probe, app.dominantColorHex.toInt()))
+                val scale = minOf(TILE_W * 0.86f / iw, TILE_H * 0.86f / ih)
+                val dw = (iw * scale).toInt(); val dh = (ih * scale).toInt()
+                banner.setBounds((TILE_W - dw) / 2, (TILE_H - dh) / 2, (TILE_W + dw) / 2, (TILE_H + dh) / 2)
             }
+            banner.draw(c)
+            return out
         }
-        val packD = if (packPkg.isNotBlank()) packDrawable(packPkg, app) else null
-        val icon: Drawable = packD ?: runCatching { pm.getActivityIcon(component) }.getOrNull()
-            ?: runCatching { pm.getApplicationIcon(app.packageName) }.getOrNull()
-            ?: banner ?: return null
 
-        if (icon is AdaptiveIconDrawable && packD == null) {
-            // Adaptive icon: its background layer is the brand colour; the logo (foreground) is
-            // drawn at about 62% of the tile height, like Apple TV app tiles.
+        // 2) Icon pack or the app's own icon, loaded at xxxhdpi so it's sharp at TV size.
+        val packD = if (packPkg.isNotBlank()) packDrawable(packPkg, app) else null
+        val icon: Drawable = packD ?: hiResIcon(app.packageName, component)
+            ?: runCatching { pm.getActivityIcon(component) }.getOrNull()
+            ?: runCatching { pm.getApplicationIcon(app.packageName) }.getOrNull()
+            ?: return null
+
+        if (icon is AdaptiveIconDrawable) {
+            // Adaptive icon: foreground logo centred over its own background layer.
             val bgLayer = icon.background
-            val bgBmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
-            if (bgLayer != null) { bgLayer.setBounds(-16, -16, 80, 80); bgLayer.draw(Canvas(bgBmp)) } else bgBmp.eraseColor(android.graphics.Color.WHITE)
-            val flat = isFlat(bgBmp)
+            val bgProbe = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+            if (bgLayer != null) { bgLayer.setBounds(-16, -16, 80, 80); bgLayer.draw(Canvas(bgProbe)) } else bgProbe.eraseColor(android.graphics.Color.WHITE)
+            val flat = edgeColor(bgProbe)
             if (flat != null) {
                 paintGradient(c, flat)
             } else if (bgLayer != null) {
                 val side = (TILE_W * 1.1f).toInt()
                 bgLayer.setBounds((TILE_W - side) / 2, (TILE_H - side) / 2, (TILE_W + side) / 2, (TILE_H + side) / 2)
                 bgLayer.draw(c)
-            }
+            } else paintGradient(c, android.graphics.Color.WHITE)
             icon.foreground?.let { fg ->
-                val side = (TILE_H * 0.62f * 1.5f).toInt() // 72dp visible of 108dp
+                // The visible 72dp of the 108dp layer fills ~62% of the tile height.
+                val side = (TILE_H * 0.62f * 1.5f).toInt()
                 fg.setBounds((TILE_W - side) / 2, (TILE_H - side) / 2, (TILE_W + side) / 2, (TILE_H + side) / 2)
                 fg.draw(c)
             }
-            drawGloss(c, 1f)
             return out
         }
 
+        // Legacy icon: rendered once at a large size, then drawn crisp and centred on a clean
+        // gradient in its own colour (no gloss, no shadow).
         val glyph = renderDrawable(icon, ICON_GLYPH, ICON_GLYPH)
         val opaque = isMostlyOpaqueEdges(glyph)
         val edge = if (opaque) edgeColor(glyph) else null
         if (edge != null) {
-            // Square icon with a plain background: extend that background over the whole tile
-            // so the logo sits on it seamlessly.
             paintGradient(c, edge)
-            val side = TILE_H * 0.86f
+            val side = TILE_H * 0.84f
             val l = (TILE_W - side) / 2f; val t = (TILE_H - side) / 2f
-            c.drawBitmap(glyph, null, RectF(l, t, l + side, t + side), Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+            c.drawBitmap(glyph, null, RectF(l, t, l + side, t + side), smooth)
         } else {
-            val bg = paletteColor(glyph, app.dominantColorHex.toInt())
-            paintGradient(c, bg)
-            val side = if (opaque) TILE_H * 0.6f else TILE_H * 0.64f
+            paintGradient(c, paletteColor(glyph, app.dominantColorHex.toInt()))
+            val side = TILE_H * 0.62f
             val l = (TILE_W - side) / 2f; val t = (TILE_H - side) / 2f
             val dst = RectF(l, t, l + side, t + side)
             if (opaque) {
-                val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x40000000 }
-                c.drawRoundRect(RectF(dst.left, dst.top + 5f, dst.right, dst.bottom + 5f), side * 0.22f, side * 0.22f, shadow)
                 val save = c.save()
                 c.clipPath(android.graphics.Path().apply { addRoundRect(dst, side * 0.22f, side * 0.22f, android.graphics.Path.Direction.CW) })
-                c.drawBitmap(glyph, null, dst, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+                c.drawBitmap(glyph, null, dst, smooth)
                 c.restoreToCount(save)
             } else {
-                c.drawBitmap(glyph, null, dst, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+                c.drawBitmap(glyph, null, dst, smooth)
             }
         }
-        drawGloss(c, 1f)
         return out
     }
+
+    /** The launcher icon at xxxhdpi (adaptive icons keep both layers), or null. */
+    private fun hiResIcon(pkg: String, component: android.content.ComponentName): Drawable? = runCatching {
+        val ai = pm.getActivityInfo(component, 0)
+        val id = ai.iconResource.takeIf { it != 0 } ?: ai.applicationInfo.icon
+        if (id == 0) return null
+        pm.getResourcesForApplication(ai.applicationInfo).getDrawableForDensity(id, android.util.DisplayMetrics.DENSITY_XXXHIGH, null)
+    }.getOrNull()
+
+    /** The TV banner at xxxhdpi (activity's, else the app's), or null when the app has none. */
+    private fun hiResBanner(pkg: String, component: android.content.ComponentName): Drawable? = runCatching {
+        val ai = pm.getActivityInfo(component, 0)
+        val id = ai.banner.takeIf { it != 0 } ?: ai.applicationInfo.banner
+        if (id == 0) return null
+        pm.getResourcesForApplication(ai.applicationInfo).getDrawableForDensity(id, android.util.DisplayMetrics.DENSITY_XXXHIGH, null)
+    }.getOrNull() ?: runCatching { pm.getActivityBanner(component) ?: pm.getApplicationBanner(pkg) }.getOrNull()
 
     /** A banner is "good" when it's a wide, mostly opaque, real-resolution picture. */
     private fun isGoodBanner(d: Drawable, rendered: Bitmap): Boolean {
@@ -485,10 +507,11 @@ class IconRepository(private val context: Context) {
     }
 
     companion object {
-        const val SIZE = 192
-        const val TILE_W = 420
-        const val TILE_H = 252
-        private const val ICON_GLYPH = 192
+        // Sized for a 1080p panel at the tile's focused zoom, so nothing is upscaled.
+        const val SIZE = 256
+        const val TILE_W = 600
+        const val TILE_H = 360
+        private const val ICON_GLYPH = 384
 
         fun blend(a: Int, b: Int, t: Float): Int {
             val ar = (a shr 16) and 0xFF; val ag = (a shr 8) and 0xFF; val ab = a and 0xFF

@@ -197,7 +197,8 @@ fun LauncherRootScreen(
     LaunchedEffect(installedApps, profile.iconPackPackage, profile.tileStyle) {
         withContext(Dispatchers.IO) {
             dockApps.forEach { iconRepo.loadTile(it, profile.iconPackPackage, profile.tileStyle) }
-            installedApps.forEach { iconRepo.loadTile(it, profile.iconPackPackage, profile.tileStyle) }
+            // Only what fits the memory cache, so warming never evicts the dock's tiles.
+            installedApps.take(30).forEach { iconRepo.loadTile(it, profile.iconPackPackage, profile.tileStyle) }
         }
     }
     var iconPacks by remember { mutableStateOf<List<IconPackInfo>>(emptyList()) }
