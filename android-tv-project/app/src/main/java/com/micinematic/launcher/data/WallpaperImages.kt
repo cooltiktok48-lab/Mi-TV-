@@ -80,7 +80,7 @@ data class GradientWallpaperSpec(val colors: List<Int>) {
 
 object WallpaperImages {
 
-    private val cache = object : LruCache<String, WallpaperBitmaps>(3) {}
+    private val cache = object : LruCache<String, WallpaperBitmaps>(2) {}
 
     /** Real panel resolution in pixels (e.g. 1920x1080), not the app window's scaled size. */
     fun screenSizePx(context: Context): Pair<Int, Int> {
@@ -88,8 +88,10 @@ object WallpaperImages {
         val dm = DisplayMetrics()
         @Suppress("DEPRECATION")
         wm.defaultDisplay.getRealMetrics(dm)
-        val w = maxOf(dm.widthPixels, dm.heightPixels).coerceAtLeast(1280)
-        val h = minOf(dm.widthPixels, dm.heightPixels).coerceAtLeast(720)
+        var w = maxOf(dm.widthPixels, dm.heightPixels).coerceAtLeast(1280)
+        var h = minOf(dm.widthPixels, dm.heightPixels).coerceAtLeast(720)
+        // Cap at 1080p: a 4K bitmap is 33 MB on a low-memory TV and gains nothing on the panel.
+        if (w > 1920 || h > 1080) { val k = minOf(1920f / w, 1080f / h); w = (w * k).toInt(); h = (h * k).toInt() }
         return w to h
     }
 
@@ -99,11 +101,15 @@ object WallpaperImages {
     suspend fun load(context: Context, uri: String): WallpaperBitmaps? = withContext(Dispatchers.IO) {
         cache.get(uri)?.let { return@withContext it }
         val (sw, sh) = screenSizePx(context)
-        val full = runCatching {
+        val decoded = runCatching {
             EmojiWallpaperSpec.parse(uri)?.let { renderEmoji(it, sw, sh) }
                 ?: GradientWallpaperSpec.parse(uri)?.let { renderGradient(it, sw, sh) }
                 ?: decodeForScreen(context, uri, sw, sh)
         }.getOrNull() ?: return@withContext null
+        // Exactly the screen size, cropped once here, so Home draws it 1:1 with no scaling per frame.
+        val full = if (decoded.width == sw && decoded.height == sh) decoded else runCatching {
+            centerCropScaled(decoded, sw, sh).also { if (it !== decoded) decoded.recycle() }
+        }.getOrNull() ?: decoded
         val blurred = runCatching { makeBlurred(full, sw, sh) }.getOrNull() ?: return@withContext null
         val glass = runCatching { makeLiquidGlass(full, sw, sh) }.getOrNull() ?: blurred
         val result = WallpaperBitmaps(full, blurred, glass)

@@ -214,7 +214,8 @@ fun LauncherRootScreen(
     LaunchedEffect(activeWallpaper?.uriString, loaded) {
         if (!loaded) return@LaunchedEffect
         val uri = activeWallpaper?.uriString ?: return@LaunchedEffect
-        val bmps = WallpaperImages.load(context, uri)
+        // Already decoded (e.g. switching back): show it this frame, no wait.
+        val bmps = WallpaperImages.peek(uri) ?: WallpaperImages.load(context, uri)
         if (bmps != null) {
             wallFull = bmps.full.asImageBitmap()
             wallBlur = bmps.blurred.asImageBitmap()
@@ -228,13 +229,18 @@ fun LauncherRootScreen(
     LaunchedEffect(loaded) {
         if (!loaded) return@LaunchedEffect
         val flags = context.getSharedPreferences("launcher_flags", android.content.Context.MODE_PRIVATE)
-        if (!flags.getBoolean("first_online_wallpaper", false) && profile.wallpaperMode == "ONLINE" &&
-            activeWallpaper?.collection != WallpaperCollection.ONLINE && activeWallpaper?.collection != WallpaperCollection.CUSTOM
-        ) {
-            delay(1500)
-            com.micinematic.launcher.data.WallpaperActions.refresh(context, profileStore).onSuccess {
-                flags.edit().putBoolean("first_online_wallpaper", true).apply()
-            }
+        if (flags.getBoolean("first_online_wallpaper", false)) return@LaunchedEffect
+        // Recorded on the first attempt, so it never runs again (even if it fails or the app restarts).
+        flags.edit().putBoolean("first_online_wallpaper", true).apply()
+        fun builtInActive(s: PersistedLauncherState): Boolean {
+            val id = s.activeProfile().activeWallpaperId
+            return s.activeProfile().wallpaperMode == "ONLINE" && (id.startsWith("gen_") || s.wallpapers.none { it.id == id })
+        }
+        if (!builtInActive(state)) return@LaunchedEffect
+        delay(1500)
+        // Only while a built-in default is still showing: never replace a wallpaper the user chose.
+        if (builtInActive(profileStore.readSnapshot())) {
+            com.micinematic.launcher.data.WallpaperActions.refresh(context, profileStore)
         }
     }
     val rootSize = remember { mutableStateOf(IntSize.Zero) }
@@ -303,12 +309,16 @@ fun LauncherRootScreen(
 
     fun launch(app: InstalledTvApp) {
         if (kidsActive && app.packageName !in profile.kidsAllowed) { toast = "Not allowed in Kids Mode"; return }
+        // Start the app first (no waiting for an animation), then play the zoom while it comes up.
+        val started = appRepo.launchApp(app.packageName)
         scope.launch {
-            if (profile.openAnimation != "NONE" && profile.animationsEnabled) {
-                openAnim.snapTo(0f)
-                openAnim.animateTo(1f, tween(when (profile.openSpeed) { "FAST" -> 160; "SLOW" -> 380; else -> 240 }))
-            }
-            appRepo.launchApp(app.packageName).onSuccess {
+            started.onSuccess {
+                if (profile.openAnimation != "NONE" && profile.animationsEnabled) {
+                    scope.launch {
+                        openAnim.snapTo(0f)
+                        openAnim.animateTo(1f, tween(when (profile.openSpeed) { "FAST" -> 160; "SLOW" -> 380; else -> 240 }))
+                    }
+                }
                 profileStore.updateActiveProfile {
                     copy(
                         recentPackages = (listOf(app.packageName) + recentPackages.filter { it != app.packageName }).take(16),
@@ -441,7 +451,10 @@ fun LauncherRootScreen(
         !showControlCenter && !showMusicPlayer && !showSearch && !showVoice && !showProfiles &&
         menuFor == null && !showWeather && !askingPlace && placeResults == null && homeFolder == null &&
         customizeApp == null && renamingApp == null && !namingFolder && renamingFolder == null &&
-        localPickerMode == null && pinFor == null && !editingName
+        localPickerMode == null && pinFor == null && !editingName && pendingVoiceConfirm == null
+
+    // Any change of the top layer tells the key filter to drop key-ups from the previous layer.
+    KeyLayer(homeInteractive, screen, showControlCenter, showMusicPlayer, showSearch, showVoice, menuFor == null, showWeather, simpleOverlay)
 
     fun activateCell(cell: HomeCell) {
         when (cell) {
@@ -549,7 +562,8 @@ fun LauncherRootScreen(
                         bitmap = bmp,
                         contentDescription = activeWallpaper?.title,
                         contentScale = ContentScale.Crop,
-                        filterQuality = FilterQuality.High,
+                        // Decoded at exactly the screen size, so it's drawn 1:1 (cheap filtering is enough).
+                        filterQuality = FilterQuality.Low,
                         modifier = Modifier.fillMaxSize()
                     )
                 }

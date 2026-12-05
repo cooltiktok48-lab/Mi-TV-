@@ -122,7 +122,7 @@ data class LauncherProfileConfig(
     /** Thickness of the glass dock's outline in dp (0 = no outline). */
     val dockOutlineDp: Float = 1f,
     /** Thin colored line under each dock icon. */
-    val showIconUnderline: Boolean = true,
+    val showIconUnderline: Boolean = false,
     /** Label under icons: FOCUSED (only the selected app), ALWAYS, NEVER. */
     val homeLabelMode: String = "FOCUSED",
     /** ZOOM, FADE, SLIDE_UP, NONE */

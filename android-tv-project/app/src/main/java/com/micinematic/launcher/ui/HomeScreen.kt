@@ -50,6 +50,8 @@ import com.micinematic.launcher.data.InstalledTvApp
 import com.micinematic.launcher.data.LauncherProfileConfig
 import com.micinematic.launcher.system.WeatherNow
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import androidx.compose.ui.draw.drawWithContent
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -194,8 +196,8 @@ fun HomeScreen(
         val from = nav.row
         if (r == -1) {
             if (from == 0) nav.lastDockCol = nav.col
-            val visual = nav.col - (nav.rowStart[from] ?: 0)
-            nav.top = if (visual >= cols / 2) topItems.lastIndex else 0
+            // Up always lands on the Dynamic Island (its first item); Right reaches the status capsule.
+            nav.top = 0
             nav.row = -1
             return
         }
@@ -237,11 +239,11 @@ fun HomeScreen(
                 }
             )) return true
         if (ev.isMenu()) {
-            if (ev.isUp && nav.row >= 0 && !kidsMode) currentCell()?.let { onCellMenu(it, nav.bounds[it.key]) }
+            if (ev.isDown && ev.nativeKeyEvent.repeatCount == 0 && nav.row >= 0 && !kidsMode) currentCell()?.let { onCellMenu(it, nav.bounds[it.key]) }
             return true
         }
         if (ev.isBack()) {
-            if (ev.isDown) {
+            if (ev.isDown && ev.nativeKeyEvent.repeatCount == 0) {
                 when {
                     nav.moving != null -> nav.moving = null
                     nav.row != 0 || nav.col != 0 -> { nav.row = 0; nav.col = 0; nav.rowStart[0] = 0 }
@@ -280,6 +282,14 @@ fun HomeScreen(
         return true
     }
 
+    // While Home is the active layer, MainActivity hands it every remote key directly.
+    val keyHandler = rememberUpdatedState<(androidx.compose.ui.input.key.KeyEvent) -> Boolean> { onKey(it) }
+    DisposableEffect(interactive) {
+        val h: (androidx.compose.ui.input.key.KeyEvent) -> Boolean = { keyHandler.value(it) }
+        if (interactive) { ok.reset(); RemoteKeys.homeHandler = h }
+        onDispose { if (RemoteKeys.homeHandler === h) RemoteKeys.homeHandler = null }
+    }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -298,7 +308,7 @@ fun HomeScreen(
         val corner = tileCorner(profile.tileCornerIndex, tileW)
         val blockW = tileW * cols + hGap * (cols - 1)
         val labelH = if (profile.homeLabelMode == "NEVER") 6.dp else 22.dp
-        val underlineH = if (profile.showIconUnderline) 11.dp else 0.dp
+        val underlineH = 0.dp
         val shelfPadV = 14.dp
         val dockGlassH = shelfPadV * 2 + tileH + underlineH
         val dockRowH = dockGlassH + labelH
@@ -324,7 +334,8 @@ fun HomeScreen(
         // Pans the rows so the focused one sits a little above the middle (the dock rests at the
         // bottom). Read through snapshotFlow so moving the cursor never recomposes Home.
         LaunchedEffect(rowTops, restTop, anchor) {
-            snapshotFlow { nav.row }.collect { r ->
+            // collectLatest: a new press cancels the running pan instead of queueing behind it.
+            snapshotFlow { nav.row }.collectLatest { r ->
                 val target = if (r <= 0 || r >= rows.size) 0.dp else
                     (restTop + rowTops[r] + (if (rows[r].title != null) captionH else 0.dp) - anchor).coerceAtLeast(0.dp)
                 scrollPx.animateTo(with(density) { target.toPx() }, tween(340, easing = FastOutSlowInEasing))
@@ -369,7 +380,7 @@ fun HomeScreen(
                         ) {
                             TileRow(
                                 r, row, nav, interactiveState, tileW, tileH, corner, hGap, "NEVER",
-                                underline = profile.showIconUnderline, dock = true,
+                                underline = false, dock = true,
                                 modifier = Modifier.padding(horizontal = shelfPadH, vertical = shelfPadV)
                             )
                         }
@@ -475,15 +486,16 @@ private fun HomeTile(
     underline: Boolean,
     modifier: Modifier
 ) {
-    val t by animateFloatAsState(if (focused) 1f else 0f, tween(if (focused) 220 else 260, easing = LinearOutSlowInEasing), label = "tileFocus")
+    // Read only inside graphicsLayer/draw lambdas, so the focus animation never recomposes the tile.
+    val tState = animateFloatAsState(if (focused) 1f else 0f, tween(if (focused) 200 else 240, easing = LinearOutSlowInEasing), label = "tileFocus")
     val shape = RoundedCornerShape(corner)
     val label = cellLabel(cell)
-    val accent = if (cell is HomeCell.App) rememberAppTile(cell.app)?.let { Color(it.accentArgb) } ?: Color(cell.app.dominantColorHex) else Color(0xCCFFFFFF)
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = modifier.width(width)) {
         Box(
             modifier = Modifier
                 .size(width, height)
                 .graphicsLayer {
+                    val t = tState.value
                     val s = 1f + (if (moving) 0.16f else 0.12f) * t
                     scaleX = s; scaleY = s
                     translationY = -4.dp.toPx() * t
@@ -492,6 +504,7 @@ private fun HomeTile(
                     clip = false
                 }
                 .drawBehind {
+                    val t = tState.value
                     if (t > 0.01f) {
                         // Soft white glow just outside the tile.
                         val grow = 5.dp.toPx()
@@ -505,22 +518,21 @@ private fun HomeTile(
                     }
                 }
         ) {
-            Box(Modifier.fillMaxSize().clip(shape)) {
+            Box(Modifier.fillMaxSize().clip(shape).drawWithContent {
+                drawContent()
+                val t = tState.value
+                if (t > 0.01f) drawRect(
+                    Brush.radialGradient(
+                        listOf(Color.White.copy(alpha = 0.30f * t), Color.Transparent),
+                        center = Offset(0f, 0f), radius = size.width
+                    )
+                )
+            }) {
                 when (cell) {
                     is HomeCell.App -> AppTileArt(cell.app, width, corner)
                     is HomeCell.Folder -> FolderArt(cell, width)
                     HomeCell.Settings -> SymbolArt(Icons.Rounded.Settings, listOf(Color(0xFF8E8E93), Color(0xFF3A3A3C)), width)
                     HomeCell.AllApps -> SymbolArt(Icons.Rounded.Apps, listOf(Color(0xFF6B7280), Color(0xFF374151)), width)
-                }
-                if (t > 0.01f) {
-                    Box(
-                        Modifier.fillMaxSize().background(
-                            Brush.radialGradient(
-                                listOf(Color.White.copy(alpha = 0.30f * t), Color.Transparent),
-                                center = Offset(0f, 0f), radius = with(LocalDensity.current) { width.toPx() }
-                            )
-                        )
-                    )
                 }
             }
             Box(
@@ -533,10 +545,6 @@ private fun HomeTile(
                 )
             )
         }
-        if (underline) {
-            Spacer(Modifier.height(7.dp))
-            Box(Modifier.width(width * 0.42f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(accent.copy(alpha = if (focused) 1f else 0.85f)))
-        }
         if (labelMode != "NEVER") {
             val show = labelMode == "ALWAYS" || focused
             val la by animateFloatAsState(if (show) 1f else 0f, tween(180), label = "tileLabel")
@@ -546,7 +554,7 @@ private fun HomeTile(
                 color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
                 modifier = Modifier
-                    .padding(top = if (underline) 2.dp else 9.dp)
+                    .padding(top = 9.dp)
                     .width(width + 24.dp)
                     .graphicsLayer { alpha = la; translationY = -5.dp.toPx() * (1f - la) }
             )
@@ -644,6 +652,11 @@ private fun BoxWithConstraintsScope.TopBar(
                 .height((36 * s).dp)
                 .glassShadow((18 * s).dp)
                 .liquidGlass(RoundedCornerShape(50))
+                .border(
+                    width = if (interactive.value && nav.row == -1 && nav.top < island.size) 2.dp else 1.dp,
+                    color = if (interactive.value && nav.row == -1 && nav.top < island.size) Color.White else Color(0x33FFFFFF),
+                    shape = RoundedCornerShape(50)
+                )
                 .padding(horizontal = (4 * s).dp)
         ) {
             island.forEachIndexed { i, item ->

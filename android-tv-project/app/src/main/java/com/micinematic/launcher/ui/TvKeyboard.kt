@@ -36,6 +36,7 @@ fun TvKeyboardDialog(
     onConfirm: (String) -> Unit
 ) {
     BackHandler(onBack = onDismiss)
+    KeyLayer(Unit)
     var text by remember { mutableStateOf(initialValue) }
     var mode by remember { mutableIntStateOf(if (emojiFirst) 3 else 0) } // 0 abc, 1 ABC, 2 123, 3 emoji
     var reveal by remember { mutableStateOf(false) }
@@ -125,6 +126,7 @@ fun PinDialog(
     onDone: (String) -> Unit
 ) {
     BackHandler(onBack = onDismiss)
+    KeyLayer(Unit)
     var pin by remember { mutableStateOf("") }
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { delay(80); runCatching { first.requestFocus() } }

@@ -79,7 +79,7 @@ class WallpaperRepository(private val context: Context) {
         val request = PeriodicWorkRequestBuilder<DailyWallpaperWorker>(
             intervalHours.coerceAtLeast(1L),
             TimeUnit.HOURS
-        ).build()
+        ).setInitialDelay(intervalHours.coerceAtLeast(1L), TimeUnit.HOURS).build()
         wm.enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, request)
     }
 
@@ -95,6 +95,10 @@ class DailyWallpaperWorker(
     override suspend fun doWork(): Result {
         // Follows the wallpaper type chosen in Settings (online pictures, emoji, gradients, saved).
         val store = ProfileStore(applicationContext)
+        val state = store.readSnapshot()
+        val active = state.wallpapers.firstOrNull { it.id == state.activeProfile().activeWallpaperId }
+        // Never replace a photo the user picked themselves.
+        if (active?.collection == WallpaperCollection.CUSTOM) return Result.success()
         WallpaperActions.refresh(applicationContext, store)
         return Result.success()
     }

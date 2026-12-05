@@ -214,13 +214,7 @@ fun TvTileFrame(
                 )
             )
         }
-        if (underline != null) {
-            Spacer(Modifier.height(7.dp))
-            Box(
-                Modifier.width(width * 0.42f).height(4.dp).clip(RoundedCornerShape(2.dp))
-                    .background(underline.copy(alpha = if (focused) 1f else 0.85f))
-            )
-        }
+        // Phase 5: no coloured bar under tiles (it read as a red dot on the TV).
         if (labelMode != "NEVER") {
             Text(
                 label,
@@ -232,7 +226,7 @@ fun TvTileFrame(
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
                 modifier = Modifier
-                    .padding(top = if (underline != null) 3.dp else 8.dp)
+                    .padding(top = 8.dp)
                     .width(width + 20.dp)
                     .height(16.dp)
                     .graphicsLayer {

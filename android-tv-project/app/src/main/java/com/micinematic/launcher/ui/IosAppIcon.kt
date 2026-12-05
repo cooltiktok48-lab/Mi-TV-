@@ -141,7 +141,7 @@ fun IosAppIcon(
         ) {
             AppIconArt(app = app, size = size)
         }
-        if (showUnderline) {
+        if (false && showUnderline) {
             Spacer(Modifier.height(if (focused) 9.dp else 6.dp))
             Box(
                 modifier = Modifier

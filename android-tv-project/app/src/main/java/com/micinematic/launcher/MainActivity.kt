@@ -53,6 +53,14 @@ class MainActivity : ComponentActivity() {
     private val voiceHistory = mutableStateOf<List<VoiceLogEntry>>(emptyList())
     private val pendingSpokenCommand = mutableStateOf<Pair<Long, String>?>(null)
 
+    private var packagesDirty = false
+    private val packageReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context?, intent: Intent?) {
+            if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) appRefreshTick.intValue++
+            else packagesDirty = true
+        }
+    }
+
     private var pendingIconPackage: String? = null
     private var pendingWallpaperCollection: WallpaperCollection = WallpaperCollection.CUSTOM
     private var hasActiveOverlay = false
@@ -117,6 +125,15 @@ class MainActivity : ComponentActivity() {
         mediaBridge = TvMediaSessionBridge(this)
         localAudioPlayer = LocalAudioPlayer(this)
         quickSettings = QuickSettingsBridge(this)
+        runCatching {
+            registerReceiver(packageReceiver, android.content.IntentFilter().apply {
+                addAction(Intent.ACTION_PACKAGE_ADDED)
+                addAction(Intent.ACTION_PACKAGE_REMOVED)
+                addAction(Intent.ACTION_PACKAGE_CHANGED)
+                addAction(Intent.ACTION_PACKAGE_REPLACED)
+                addDataScheme("package")
+            })
+        }
 
         voiceController = TvVoiceController(
             context = this,
@@ -260,7 +277,9 @@ class MainActivity : ComponentActivity() {
         // the user comes back, e.g. from the Notification Access screen.
         mediaBridge.startObserving()
         resumeTick.intValue++
-        appRefreshTick.intValue++
+        // Apps are rescanned only when a package is added/removed/changed (see packageReceiver),
+        // not on every return to Home; a missed broadcast while paused is caught here.
+        if (packagesDirty) { packagesDirty = false; appRefreshTick.intValue++ }
         lastInteractionMs.longValue = System.currentTimeMillis()
     }
 
@@ -271,6 +290,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        runCatching { unregisterReceiver(packageReceiver) }
         localAudioPlayer.release()
         voiceController.release()
     }
@@ -280,9 +300,14 @@ class MainActivity : ComponentActivity() {
             lastInteractionMs.longValue = System.currentTimeMillis()
             if (screensaverActive.value) {
                 screensaverActive.value = false
+                com.micinematic.launcher.ui.RemoteKeys.bump()
                 return true
             }
         }
+        // Drop throttled D-pad repeats and key-ups left over from a layer that just closed.
+        if (com.micinematic.launcher.ui.RemoteKeys.filter(event)) return true
+        // Home (when nothing is open over it) gets the remote directly.
+        if (com.micinematic.launcher.ui.RemoteKeys.routeToHome(event)) return true
         return super.dispatchKeyEvent(event)
     }
 }

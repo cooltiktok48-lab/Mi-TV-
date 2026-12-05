@@ -192,7 +192,11 @@ fun IosSettingsScreen(
 
     CompositionLocalProvider(
         LocalUiSounds provides p.interfaceSounds,
-        LocalPaneHost provides PaneHost { returnToPane = paneHasFocus; overlay = it },
+        LocalPaneHost provides PaneHost {
+            returnToPane = paneHasFocus
+            if (paneHasFocus) runCatching { paneRequester.saveFocusedChild() }
+            overlay = it
+        },
         LocalGoToPage provides goTo
     ) {
         Box(modifier = Modifier.fillMaxSize().focusTrap()) {
@@ -209,7 +213,7 @@ fun IosSettingsScreen(
                         .background(Color(0x33000000))
                         .focusRequester(sidebarGroup)
                         .focusProperties {
-                            exit = { dir -> if (dir == FocusDirection.Right) paneRequester else FocusRequester.Cancel }
+                            exit = { dir -> if (dir == FocusDirection.Right) paneRequester else trapExit(dir) }
                         }
                         .focusGroup()
                         .padding(start = 18.dp, end = 12.dp, top = 22.dp)
@@ -266,7 +270,7 @@ fun IosSettingsScreen(
                         .onFocusChanged { paneHasFocus = it.hasFocus }
                         .focusRequester(paneRequester)
                         .focusProperties {
-                            exit = { dir -> if (dir == FocusDirection.Left) sidebarRequesters.getValue(page) else FocusRequester.Cancel }
+                            exit = { dir -> if (dir == FocusDirection.Left) sidebarRequesters.getValue(page) else trapExit(dir) }
                         }
                         .focusGroup()
                         .padding(start = 28.dp, end = 40.dp, top = 24.dp)
@@ -305,7 +309,8 @@ fun IosSettingsScreen(
                 if (overlay == Pane.Page) {
                     delay(80)
                     runCatching {
-                        if (returnToPane) paneRequester.requestFocus()
+                        // Back to the exact row that opened the keyboard, else the page's first item.
+                        if (returnToPane) { if (!paneRequester.restoreFocusedChild()) paneRequester.requestFocus() }
                         else if (!paneHasFocus) sidebarRequesters.getValue(page).requestFocus()
                     }
                     returnToPane = false
@@ -579,7 +584,6 @@ private fun SettingsPageContent(page: SettingsPage, d: SettingsDeps) {
                 SettingsDivider()
                 ChoiceRow("App Names", listOf("FOCUSED" to "Selected app", "ALWAYS" to "Always", "NEVER" to "Hidden"), p.homeLabelMode) { v -> d.update { it.copy(homeLabelMode = v) } }
                 SettingsDivider()
-                ToggleRow("Coloured line under dock apps", p.showIconUnderline) { v -> d.update { it.copy(showIconUnderline = v) } }
             }
             SettingsGroup(header = "Dock", footer = "Your favourites sit on the glass dock; every other app is in the rows below it (press Down).") {
                 ToggleRow("Focus Outline", p.dockOutline, subtitle = "Bright rim around the dock glass") { v -> d.update { it.copy(dockOutline = v) } }
@@ -1259,7 +1263,7 @@ private fun HomePreview(d: SettingsDeps) {
                     dockIcons.forEach { app ->
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             AppTileArt(app, tileW, corner)
-                            if (p.showIconUnderline) {
+                            if (false) {
                                 val tile = rememberAppTile(app)
                                 Spacer(Modifier.height(3.dp))
                                 Box(Modifier.width(tileW * 0.42f).height(2.dp).clip(RoundedCornerShape(1.dp))
