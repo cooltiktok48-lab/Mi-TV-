@@ -31,17 +31,15 @@ fun Modifier.focusTrap(): Modifier = this
     .focusGroup()
 
 /**
- * Exit rule for trapped groups: D-pad / Tab moves can't leave, but code-driven focus changes
- * (requestFocus elsewhere, clearFocus, FocusDirection.Exit) are allowed. On Compose 1.7 a plain
- * `exit = Cancel` also blocks requestFocus() on nodes outside the group, which is what made
- * presses look ignored and the Topic keyboard untypeable.
+ * Exit rule for trapped groups. Compose calls a group's `exit` with FocusDirection.Enter when
+ * code calls requestFocus() on a node outside the group (that's how the old blanket
+ * `exit = Cancel` blocked code-driven focus on Compose 1.7 and made presses look ignored). So
+ * Enter is allowed; D-pad/Tab moves stay inside, and Exit (which Compose maps the Back key to)
+ * stays cancelled so Back keeps reaching the screen's own Back handling.
  */
 @OptIn(ExperimentalComposeUiApi::class)
-fun trapExit(dir: FocusDirection): FocusRequester = when (dir) {
-    FocusDirection.Up, FocusDirection.Down, FocusDirection.Left, FocusDirection.Right,
-    FocusDirection.Next, FocusDirection.Previous -> FocusRequester.Cancel
-    else -> FocusRequester.Default
-}
+fun trapExit(dir: FocusDirection): FocusRequester =
+    if (dir == FocusDirection.Enter) FocusRequester.Default else FocusRequester.Cancel
 
 /**
  * A box whose content keeps focus while it's on screen: focus moves into it when it opens
